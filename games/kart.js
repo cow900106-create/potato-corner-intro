@@ -812,8 +812,11 @@ function updateRacer(r,dt,isP){
     var cent=cur*speedK*0.25;
     r.x+=-cent*dt;
   }
-  if(r.x>1.7)r.x=1.7;
-  if(r.x<-1.7)r.x=-1.7;
+  /* your kart stays on screen: the road is wider than a phone at the bottom,
+     so past about 0.82 the kart slid off the edge and vanished */
+  var xLim=isP?0.82:1.7;
+  if(r.x>xLim)r.x=xLim;
+  if(r.x<-xLim)r.x=-xLim;
 
   var prev=r.z;
   r.z+=r.speed*dt;
