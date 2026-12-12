@@ -434,8 +434,8 @@ body.play.shoppage.playing .hud-pause{display:block}
   pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 
-.shop-stage .trash-eq{position:absolute;left:2px;bottom:2px;z-index:6;width:32px;height:36px;padding:0;border:0;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.shop-stage .trash-eq .art{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 2px rgba(0,0,0,.5));max-width:none}
+.shop-stage .trash-eq{position:absolute;left:calc(2px + env(safe-area-inset-left,0px));bottom:calc(2px + env(safe-area-inset-bottom,0px));z-index:6;width:44px;height:44px;padding:0;border:0;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.shop-stage .trash-eq .art{display:block;margin:auto;width:32px;height:36px;object-fit:contain;filter:drop-shadow(0 2px 2px rgba(0,0,0,.5));max-width:none}
 
 .shop-stage .toast{position:absolute;left:50%;top:18%;transform:translate(-50%,-16px);background:rgba(6,50,20,.92);color:var(--y);font-weight:800;padding:6px 14px;border-radius:99px;opacity:0;pointer-events:none;z-index:8;white-space:nowrap;font-size:13px;box-shadow:0 3px 0 rgba(0,0,0,.25)}
 .shop-stage .toast.on{opacity:1;transform:translate(-50%,0);transition:opacity .15s,transform .15s}
@@ -771,3 +771,17 @@ body.play.bubpage #toLobby[hidden],body.play.bubpage .how[hidden]{display:none!i
   body.play.bubpage .bub-next{width:70px;height:70px}
   body.play.bubpage .bub-next img{width:44px;height:44px}
 }
+
+/* landscape cover for portrait-only games */
+.rotate-cover{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(6,80,34,.96);color:#fff;text-align:center;padding:20px}
+.rotate-cover[hidden]{display:none!important}
+.rotate-cover .rot-ico{font-size:44px;transform:rotate(90deg);animation:rotHint 1.6s ease-in-out infinite}
+.rotate-cover p{margin:0;font-size:20px;font-weight:800}
+.rotate-cover .rot-s{font-size:14px;font-weight:600;opacity:.85}
+@keyframes rotHint{0%,30%{transform:rotate(90deg)}60%,100%{transform:rotate(0)}}
+@media (prefers-reduced-motion:reduce){.rotate-cover .rot-ico{animation:none}}
+
+body.play.shoppage .overlay .btn.quiet{box-shadow:0 3px 0 rgba(11,97,46,.25)}
+.kartpage .overlay{touch-action:pan-y;overscroll-behavior:contain}
+/* lobby: best score badge */
+.gcard h2 .best{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:99px;background:#fff4c2;color:#7a5a00;font-size:12px;font-weight:800;vertical-align:middle;white-space:nowrap}

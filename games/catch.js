@@ -1,10 +1,10 @@
 (function(){
 var d=document,G=window.PCGames;
 var cv=d.getElementById('stage'),ctx=cv.getContext('2d');
-var ov=d.getElementById('ov'),ovT=d.getElementById('ovT'),ovS=d.getElementById('ovS'),go=d.getElementById('go');
+var ov=d.getElementById('ov'),ovT=d.getElementById('ovT'),ovS=d.getElementById('ovS'),go=d.getElementById('go'),again=d.getElementById('again');
 var elScore=d.getElementById('score'),elBest=d.getElementById('best'),elHud=d.getElementById('hud');
 var KEY='pcGameCatchBest';
-var W=0,H=0,dpr=1,run=false,frozen=false,score=0,items=[],pops=[],spawn=0,last=0,raf=0,flash=0,bounce=0,overT=0;
+var W=0,H=0,dpr=1,run=false,paused=false,newBest=false,bgC=null,dragOff=null,frozen=false,score=0,items=[],pops=[],spawn=0,last=0,raf=0,flash=0,bounce=0,overT=0;
 var box={x:0},face='idle';
 var best=G.getBest(KEY);if(elBest)elBest.textContent=best;
 
@@ -51,11 +51,12 @@ function size(){
   cv.width=W*dpr;cv.height=H*dpr;
   cv.style.width=W+'px';cv.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
+  buildBg();
   if(!box.x)box.x=W/2;
   box.x=Math.min(Math.max(box.x,charSize().w/2),W-charSize().w/2);
   draw();
 }
-function safeBottom(){return 8}
+function safeBottom(){return 8+(G.insets?G.insets().b:0)+10}
 function charSize(){
   var im=IM.char,ar=(ready(im)?im.naturalWidth/im.naturalHeight:0.67);
   var h=Math.min(H*0.22,W*0.35/ar);
@@ -76,8 +77,16 @@ function setX(cx){
   var r=cv.getBoundingClientRect(),half=charSize().w/2;
   box.x=Math.min(Math.max(cx-r.left,half),W-half);
 }
-cv.addEventListener('pointerdown',function(e){setX(e.clientX);try{cv.setPointerCapture(e.pointerId)}catch(_){} e.preventDefault()},{passive:false});
-cv.addEventListener('pointermove',function(e){if(e.buttons||e.pointerType==='touch')setX(e.clientX)},{passive:true});
+/* relative drag: the potato moves with the finger from wherever it is, no jump to the touch point */
+cv.addEventListener('pointerdown',function(e){dragOff=box.x-(e.clientX-cv.getBoundingClientRect().left);try{cv.setPointerCapture(e.pointerId)}catch(_){} e.preventDefault()},{passive:false});
+cv.addEventListener('pointermove',function(e){
+  if(dragOff==null)return;
+  setX(e.clientX+dragOff);
+  dragOff=box.x-(e.clientX-cv.getBoundingClientRect().left);
+},{passive:true});
+function dragEnd(){dragOff=null}
+cv.addEventListener('pointerup',dragEnd);
+cv.addEventListener('pointercancel',dragEnd);
 d.addEventListener('keydown',function(e){
   if(!run||frozen)return;
   var half=charSize().w/2;
@@ -90,7 +99,7 @@ function diff(){
   var sp=(210+s*4)* (H/760);
   if(sp>540*(H/760))sp=540*(H/760);
   var interval=Math.max(.30,.92-s*.008);
-  var burst=s>=18 && Math.random()<Math.min(.38,.08+s*.004);
+  var burst=s>=30 && Math.random()<Math.min(.38,.08+s*.004);
   var burntP=Math.min(.30,.13+s*.003);
   return {speed:sp,interval:interval,burst:burst,burntP:burntP};
 }
@@ -113,7 +122,20 @@ function add(force){
 function pop(x,y,s,c){pops.push({x:x,y:y,s:s,c:c,a:1,sc:1})}
 function setScore(n){score=Math.max(0,n);if(elScore)elScore.textContent=score}
 
+/* background is static per size: paint it once to an offscreen canvas */
+function buildBg(){
+  if(!bgC)bgC=d.createElement('canvas');
+  bgC.width=W*dpr;bgC.height=H*dpr;
+  var c=bgC.getContext('2d'),keep=ctx;
+  if(!c){bgC=null;return}
+  c.setTransform(dpr,0,0,dpr,0,0);
+  ctx=c;paintBg();ctx=keep;
+}
 function drawBg(){
+  if(bgC)ctx.drawImage(bgC,0,0,W,H);
+  else paintBg();
+}
+function paintBg(){
   var g=ctx.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#0b5a2a');
   g.addColorStop(.45,'#148c44');
@@ -195,9 +217,11 @@ function drawPops(){
     ctx.font='bold '+Math.round(22*p.sc)+'px -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif';
     ctx.textAlign='center';
     ctx.textBaseline='middle';
-    ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=4;
+    ctx.fillStyle='rgba(0,0,0,.4)';
+    ctx.fillText(p.s,p.x+1,p.y+1.5);
+    ctx.fillStyle=p.c;
     ctx.fillText(p.s,p.x,p.y);
-    ctx.shadowBlur=0;ctx.globalAlpha=1;
+    ctx.globalAlpha=1;
   });
 }
 
@@ -264,7 +288,28 @@ function loop(ts){
   raf=requestAnimationFrame(loop);
 }
 
+function saveBest(){if(score>best){best=score;newBest=true;G.setBest(KEY,best);if(elBest)elBest.textContent=best}}
+function showAgain(on){if(again)again.style.display=on?'':'none'}
+function pause(){
+  if(!run||overT>0)return;
+  run=false;paused=true;dragOff=null;cancelAnimationFrame(raf);
+  if(G.audio)G.audio.stopBgm();
+  saveBest();
+  ovT.textContent='暫停中';
+  ovS.innerHTML='目前 '+score+' 分<br>點「繼續」接著玩';
+  go.textContent='繼續';showAgain(true);
+  var how=d.getElementById('how');if(how)how.hidden=false;
+  ov.hidden=false;
+}
+function resume(){
+  if(!paused)return;
+  paused=false;run=true;dragOff=null;ov.hidden=true;showAgain(false);
+  if(elHud)elHud.hidden=false;
+  if(G.audio){G.audio.unlock();G.audio.startBgm('catch')}
+  last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+}
 function start(){
+  paused=false;newBest=false;showAgain(false);
   items=[];pops=[];setScore(0);spawn=.4;run=true;frozen=false;flash=0;bounce=0;overT=0;face='idle';
   var how=d.getElementById('how');if(how)how.hidden=false;
   ov.hidden=true;if(elHud)elHud.hidden=false;
@@ -273,9 +318,9 @@ function start(){
 }
 
 function showOver(){
-  run=false;cancelAnimationFrame(raf);draw();
+  run=false;paused=false;showAgain(false);cancelAnimationFrame(raf);draw();
   if(G.audio){G.audio.stopBgm();G.audio.play('over')}
-  var nb=score>best;if(nb){best=score;G.setBest(KEY,best);if(elBest)elBest.textContent=best}
+  saveBest();var nb=newBest;
   ovT.textContent='接到燒焦的了';
   ovS.innerHTML='你的分數 <span class="big">'+score+'</span><br>'+(nb?'新的最高分！':'最高分 '+best)+G.pickHtml();
   go.textContent='再玩一次';
@@ -287,19 +332,13 @@ function endNow(){
   overT=0;showOver();
 }
 
-go.addEventListener('click',start);
+go.addEventListener('click',function(){if(paused)resume();else start()});
+if(again)again.addEventListener('click',start);
 if(G.audio)G.audio.configure({key:'pcGameCatchMuted',button:d.getElementById('muteBtn')});
 d.addEventListener('visibilitychange',function(){
-  if(d.hidden&&run&&overT<=0){
-    run=false;cancelAnimationFrame(raf);
-    if(G.audio)G.audio.stopBgm();
-    ovT.textContent='暫停中';
-    ovS.textContent='回到頁面後再開始';
-    go.textContent='重新開始';
-    var how=d.getElementById('how');if(how)how.hidden=false;
-    ov.hidden=false;
-  }
+  if(d.hidden&&run&&overT<=0)pause();
 });
+G.saveOnLeave(function(){if(run||paused)saveBest()});
 window.addEventListener('resize',size);
 if(window.visualViewport)window.visualViewport.addEventListener('resize',size);
 size();requestAnimationFrame(size);

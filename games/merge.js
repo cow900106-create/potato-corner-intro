@@ -9,7 +9,7 @@ var bestLine=d.getElementById('bestLine'),toLobby=d.getElementById('toLobby'),re
 var KEY='pcGameMergeBest';
 var W=0,H=0,dpr=1,run=false,frozen=false,over=false,score=0,best=G.getBest(KEY);
 var last=0,raf=0,cool=0,combo=0,comboT=0,uid=1,warn=0,shake=0,celebrate=0,highest=1;
-var pointing=false,pid=0,keys={l:0,r:0};
+var pointing=false,pid=0,keys={l:0,r:0},pendingDrop=false,pendingX=0,paused=false,landscape=false;
 var balls=[],parts=[],floats=[],held=null,nextT=1,bumpT=0;
 var box={l:0,t:0,r:0,b:0,wall:16,danger:0};
 if(elBest)elBest.textContent=best;
@@ -73,6 +73,8 @@ function showNext(){
 }
 
 function layout(){
+  /* in landscape the board is covered; don't squash the pile into a short canvas */
+  if(landscape)return;
   var r=cv.parentNode.getBoundingClientRect();
   dpr=Math.min(window.devicePixelRatio||1,2);
   W=Math.max(1,Math.floor(r.width));
@@ -80,7 +82,8 @@ function layout(){
   cv.width=W*dpr;cv.height=H*dpr;
   cv.style.width=W+'px';cv.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  var safeT=0,safeB=0;
+  var ins=G.insets?G.insets():{t:0,b:0};
+  var safeT=ins.t||0,safeB=ins.b||0;
   var hud=52+safeT;
   var chain=46;
   box.wall=Math.max(12,Math.round(W*0.038));
@@ -95,6 +98,7 @@ function layout(){
     b.x=Math.min(Math.max(b.x,box.l+box.wall+b.r),box.r-box.wall-b.r);
     b.y=Math.min(b.y,box.b-box.wall-b.r);
   }
+  buildStatic();
   draw();
 }
 
@@ -138,7 +142,10 @@ function aimTo(cx){
   clampHeld();
 }
 function tryDrop(){
-  if(!run||over||frozen||!held||cool>0)return false;
+  if(!run||over||frozen||!held)return false;
+  /* released during the short cooldown: remember it and drop as soon as the cooldown ends */
+  if(cool>0){pendingDrop=true;pendingX=held.x;return false}
+  pendingDrop=false;
   var b=held;
   b.held=false;b.fresh=true;b.settle=0;b.vy=40;b.vx=0;
   balls.push(b);
@@ -167,7 +174,12 @@ function ptrUp(e){
   if(run&&!over)tryDrop();
 }
 cv.addEventListener('pointerup',ptrUp);
-cv.addEventListener('pointercancel',ptrUp);
+/* a cancelled touch (system gesture, call, scroll) should not drop a ball */
+cv.addEventListener('pointercancel',function(e){
+  if(!pointing)return;
+  if(pid&&e.pointerId&&e.pointerId!==pid)return;
+  pointing=false;pid=0;
+});
 d.addEventListener('keydown',function(e){
   if(e.key==='ArrowLeft')keys.l=1;
   if(e.key==='ArrowRight')keys.r=1;
@@ -233,7 +245,7 @@ function doMerge(a,b){
 function inertia(b){return 0.5*b.m*b.r*b.r}
 
 function physics(dt){
-  var steps=8,h=dt/steps,g=2050,rest=0.16,mu=0.28,slop=0.25,corr=0.8;
+  var steps=8,h=dt/steps,g=2050,rest=0.16,mu=0.28,slop=0.25,corr=0.8,A,C,dx,dy;
   var L=innerL(),R=innerR(),B=innerB();
   var maxSurf=480;
 
@@ -433,7 +445,7 @@ function drawBg(){
   }
 }
 
-function drawBox(){
+function drawBoxStatic(){
   var L=box.l,T=box.t,R=box.r,B=box.b,w=box.wall;
   var bw=R-L,bh=B-T;
   /* outer wood */
@@ -465,6 +477,32 @@ function drawBox(){
     ctx.beginPath();ctx.moveTo(L+4,yy);ctx.lineTo(L+w-3,yy);ctx.stroke();
     ctx.beginPath();ctx.moveTo(R-w+3,yy);ctx.lineTo(R-4,yy);ctx.stroke();
   }
+}
+/* background + box never change between layouts: draw them once into bgCv */
+var bgCv=null,bgOk=false;
+function buildStatic(){
+  bgOk=false;
+  if(!W||!H)return;
+  var keep=ctx;
+  try{
+    if(!bgCv)bgCv=d.createElement('canvas');
+    bgCv.width=W*dpr;bgCv.height=H*dpr;
+    var c=bgCv.getContext('2d');
+    if(c){
+      ctx=c;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      drawBg();
+      drawBoxStatic();
+      bgOk=true;
+    }
+  }catch(e){bgOk=false}
+  ctx=keep;
+}
+
+function drawBox(){
+  var L=box.l,T=box.t,R=box.r,w=box.wall,bw=R-L;
+  if(bgCv&&bgOk)ctx.drawImage(bgCv,0,0,W,H);
+  else{drawBg();drawBoxStatic()}
   /* danger line */
   var dy=box.danger,red=warn>0;
   ctx.save();
@@ -553,6 +591,24 @@ function drawParts(){
   ctx.globalAlpha=1;
 }
 
+/* a ball sitting over the line shows how long is left (2.5 s) as a shrinking red ring */
+function drawOverRings(list){
+  if(over)return;
+  for(var i=0;i<list.length;i++){
+    var b=list[i];
+    if(b.dead||!(b.overT>0))continue;
+    var left=Math.max(0,1-b.overT/2.5),rr=b.r*(b.scale||1)+5;
+    ctx.lineCap='round';
+    ctx.lineWidth=6;
+    ctx.strokeStyle='rgba(255,255,255,.8)';
+    ctx.beginPath();ctx.arc(b.x,b.y,rr,0,6.283);ctx.stroke();
+    ctx.lineWidth=4;
+    ctx.strokeStyle='#e0161b';
+    ctx.beginPath();ctx.arc(b.x,b.y,rr,-Math.PI/2,-Math.PI/2+left*6.283);ctx.stroke();
+  }
+  ctx.lineCap='butt';
+}
+
 function drawCelebrate(){
   if(celebrate<=0)return;
   var t=performance.now()/180;
@@ -577,11 +633,11 @@ function draw(){
     var mag=shake*5;
     ctx.translate((Math.random()-0.5)*mag,(Math.random()-0.5)*mag);
   }
-  drawBg();
   drawBox();
   drawAim();
   var list=balls.slice().sort(function(a,b){return a.y-b.y});
   for(var i=0;i<list.length;i++)if(!list[i].dead)drawBall(list[i]);
+  drawOverRings(list);
   drawParts();
   drawCelebrate();
   ctx.restore();
@@ -602,6 +658,10 @@ function loop(ts){
       clampHeld();
     }
     if(cool<=0&&!held&&!over)armHeld();
+    if(pendingDrop&&cool<=0){
+      pendingDrop=false;
+      if(run&&!over&&held){held.x=pendingX;clampHeld();tryDrop()}
+    }
     if(!over)physics(dt);
     else{
       /* soft settle after over */
@@ -617,13 +677,13 @@ function loop(ts){
 function resetState(){
   balls=[];parts=[];floats=[];held=null;nextT=randTier();
   setScore(0);combo=0;comboT=0;cool=0;warn=0;shake=0;celebrate=0;
-  highest=1;over=false;frozen=false;pointing=false;uid=1;
+  highest=1;over=false;frozen=false;pointing=false;uid=1;pendingDrop=false;
   if(recSlot)recSlot.innerHTML='';
 }
 
 function start(){
   resetState();
-  run=true;over=false;frozen=false;
+  run=true;over=false;frozen=false;paused=false;
   if(how)how.hidden=false;
   if(ovcover)ovcover.hidden=false;
   if(ovlogo)ovlogo.hidden=false;
@@ -641,7 +701,7 @@ function start(){
 
 function endGame(){
   if(over)return;
-  over=true;pointing=false;held=null;
+  over=true;pointing=false;held=null;pendingDrop=false;
   shake=0.5;warn=2.6;
   if(G.audio){G.audio.stopBgm();G.audio.play('over')}
   var nb=score>best;
@@ -668,23 +728,48 @@ function showOver(){
 }
 
 go.addEventListener('click',function(){
+  if(paused&&!over){
+    paused=false;
+    ov.hidden=true;
+    if(elHud)elHud.hidden=false;
+    if(nextWrap)nextWrap.hidden=false;
+    if(chainEl)chainEl.hidden=false;
+    pointing=false;pid=0;pendingDrop=false;keys={l:0,r:0};
+    run=true;
+    if(G.audio){G.audio.unlock();G.audio.resumeBgm()}
+    last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+    return;
+  }
+  paused=false;
   start();
 });
+G.saveOnLeave(function(){
+  if(score>best){best=score;G.setBest(KEY,best);if(elBest)elBest.textContent=best}
+});
 if(G.audio)G.audio.configure({key:'pcGameMergeMuted',button:d.getElementById('muteBtn')});
+function pauseGame(){
+  if(!run||over)return;
+  run=false;paused=true;cancelAnimationFrame(raf);
+  pointing=false;pid=0;pendingDrop=false;keys={l:0,r:0};
+  if(G.audio)G.audio.pauseBgm();
+  ovT.textContent='暫停中';
+  ovS.textContent='盤面都還在，按繼續玩接著合成';
+  go.textContent='繼續玩';
+  if(how)how.hidden=false;
+  if(ovcover)ovcover.hidden=false;
+  if(toLobby)toLobby.hidden=true;
+  if(recSlot)recSlot.innerHTML='';
+  ov.className='overlay mergestart';
+  ov.hidden=false;
+}
 d.addEventListener('visibilitychange',function(){
-  if(d.hidden&&run&&!over){
-    run=false;cancelAnimationFrame(raf);
-    if(G.audio)G.audio.stopBgm();
-    ovT.textContent='暫停中';
-    ovS.textContent='回到頁面後再開始';
-    go.textContent='重新開始';
-    if(how)how.hidden=false;
-    if(ovcover)ovcover.hidden=false;
-    if(toLobby)toLobby.hidden=true;
-    if(recSlot)recSlot.innerHTML='';
-    ov.className='overlay mergestart';
-    ov.hidden=false;
-  }
+  if(d.hidden)pauseGame();
+});
+/* registered before the resize listeners below so the landscape flag is set before layout() runs */
+if(G.watchPortrait)G.watchPortrait(function(isLand){
+  landscape=!!isLand;
+  if(landscape)pauseGame();
+  else layout();
 });
 window.addEventListener('resize',layout);
 if(window.visualViewport)window.visualViewport.addEventListener('resize',layout);

@@ -14,6 +14,7 @@ var last=0,raf=0,combo=0,shotsLeft=6,shotsMax=6,shotCount=0,celebrate=0,shake=0;
 var aiming=false,pid=0,aimX=0,aimY=0,aimAng=-Math.PI/2,aimPts=[],aimGhost=null;
 var current=null,nextBall=null,flying=null,grid=[],falling=[],parts=[],floats=[];
 var lastSnap=null,lastBounces=0,lastPop=0,lastFall=0,cleared=0,topParity=0;
+var pend=[],levelT=0,landscape=false,touchN=0,insB=0;
 if(elBest)elBest.textContent=best;
 if(bestLine)bestLine.textContent=best?'最高分 '+best:'';
 
@@ -113,6 +114,8 @@ function showQueue(){
 }
 
 function layout(){
+  /* in landscape the board is covered by the turn-back notice; keep the portrait layout */
+  if(landscape)return;
   var r=cv.parentNode.getBoundingClientRect();
   dpr=Math.min(window.devicePixelRatio||1,2);
   W=Math.max(1,Math.floor(r.width));
@@ -123,11 +126,13 @@ function layout(){
   var pad=Math.max(8,Math.round(W*0.02));
   boardL=pad+4;boardR=W-pad-4;
   R=(boardR-boardL)/(COLS*2);
-  boardT=Math.max(52,Math.round(H*0.075))+8;
+  var ins=G.insets?G.insets():{t:0,b:0},insT=ins.t||0;
+  insB=ins.b||0;
+  boardT=Math.max(52,Math.round(H*0.075))+8+insT;
   var bot=Math.max(168,Math.round(H*0.205));
-  dangerY=H-bot;
+  dangerY=H-bot-insB;
   shootX=(boardL+boardR)/2;
-  shootY=H-Math.max(52,Math.round(bot*0.30)); /* axle / wheel pivot */
+  shootY=H-Math.max(52,Math.round(bot*0.30))-insB; /* axle / wheel pivot */
   relayoutCells();
   placeNextBtn();
   if(aiming)buildAim();
@@ -143,7 +148,8 @@ function barrelLen(){
   var w=ready(im)?im.naturalWidth:522,h=ready(im)?im.naturalHeight:720;
   return Math.hypot((CANNON.mx-CANNON.px)*w,(CANNON.my-CANNON.py)*h)*sc;
 }
-function aimNow(){return (aiming||flying)?aimAng:-Math.PI/2}
+function pendFire(){for(var i=0;i<pend.length;i++)if(pend[i].k==='fire')return true;return false}
+function aimNow(){return (aiming||flying||pendFire())?aimAng:-Math.PI/2}
 function muzzleAt(ang){
   if(ang==null)ang=aimNow();
   var len=barrelLen();
@@ -152,7 +158,7 @@ function muzzleAt(ang){
 function placeNextBtn(){
   if(!nextBtn)return;
   var x=Math.min(W-46,boardR-36);
-  var y=Math.min(H-46,shootY+R*0.15);
+  var y=Math.min(H-46-insB,shootY+R*0.15); /* stay above the home bar */
   nextBtn.style.left=x+'px';
   nextBtn.style.top=y+'px';
 }
@@ -263,7 +269,7 @@ function fillLevel(){
       tries++;
     }
   }
-  current=null;nextBall=null;shotCount=0;
+  current=null;nextBall=null;shotCount=0;pend=[];
   shotsMax=level>=5?5:6;shotsLeft=shotsMax;
   lastPop=0;lastFall=0;combo=0;
   refillQueue();
@@ -359,17 +365,22 @@ function afterResolve(didClear){
     setScore(score+bonus);
     spawnFloat(shootX,boardT+R*4,'過關 +'+bonus,'#fff18a');
     sfx('win');
-    setTimeout(function(){
-      if(over||!run)return;
-      setLevel(level+1);
-      cleared++;
-      fillLevel();
-      draw();
-    },750);
+    /* next level is dealt from tick(), so a pause during the celebration can't strand an empty board */
+    levelT=0.75;pend=[];
     return;
   }
+  fixQueue();
   if(!didClear)scheduleDrop();
   checkOver();
+}
+/* after pops, don't leave a colour in hand (or next) that no longer exists on the board */
+function fixQueue(){
+  var list=colorsOnBoard();
+  if(!list.length)return;
+  var ch=false;
+  if(current&&current!=='bomb'&&list.indexOf(current)<0){current=list[Math.floor(Math.random()*list.length)];ch=true}
+  if(nextBall&&nextBall!=='bomb'&&list.indexOf(nextBall)<0){nextBall=list[Math.floor(Math.random()*list.length)];ch=true}
+  if(ch){showQueue();if(aiming)buildAim()}
 }
 
 function scheduleDrop(){
@@ -457,8 +468,14 @@ function attach(x,y,id,hit){
   resolve(ball);
 }
 
+function canAct(){return run&&!over&&busy<=0&&!flying&&!rowDropping&&!(levelT>0)&&!!current}
+/* a release or swap tap while a shot is still flying / settling is queued and done as soon as allowed */
+function queueAct(k,ang){
+  for(var i=0;i<pend.length;i++)if(pend[i].k===k){pend.splice(i,1);if(k==='swap')return;break}
+  pend.push({k:k,ang:ang});
+}
 function fire(){
-  if(!run||over||busy>0||flying||!current||rowDropping)return false;
+  if(!run||over||busy>0||flying||!current||rowDropping||levelT>0)return false;
   var ang=aimAng;
   var speed=860;
   var mz=muzzleAt(ang);
@@ -536,10 +553,20 @@ function clampAim(ang){
 }
 function setAimFrom(x,y){
   aimX=x;aimY=y;
-  var origin=muzzleAt(aimNow());
   /* if we already have a stable up-muzzle, aim from that default muzzle so the first drag feels natural */
   var up=muzzleAt(-Math.PI/2);
-  aimAng=clampAim(Math.atan2(y-up.y,x-up.x));
+  var ang=Math.atan2(y-up.y,x-up.x);
+  /* thumb low on the screen (near or below the barrel): steer by sideways offset from the cannon instead,
+     blending into the pointing angle over a band so the switch isn't jumpy */
+  var edge=up.y-40,band=80;
+  if(y>edge-band){
+    var k=(x-shootX)/(W*0.45);
+    k=Math.max(-1,Math.min(1,k));
+    var side=-Math.PI/2+k*(Math.PI/2-0.16);
+    if(y>=edge)ang=side;
+    else{var t=(edge-y)/band;ang=side+(clampAim(ang)-side)*t}
+  }
+  aimAng=clampAim(ang);
   buildAim();
 }
 function buildAim(){
@@ -574,7 +601,7 @@ function inSwapZone(x,y){
   return x>=lx-pad&&x<=rx+pad&&y>=ty-pad&&y<=by+pad;
 }
 function swap(){
-  if(!run||over||busy>0||flying||!current||!nextBall)return false;
+  if(!run||over||busy>0||flying||!current||!nextBall||rowDropping||levelT>0)return false;
   var t=current;current=nextBall;nextBall=t;
   showQueue();sfx('flip');
   if(aiming)buildAim();
@@ -599,12 +626,13 @@ function onDown(e){
   if(t&&t.closest&&t.closest('button,a,.hud-mute,.runback,.bub-next,.overlay'))return;
   var p=pointerPos(e);
   if(inSwapZone(p.x,p.y))return;
-  if(p.y>H-28)return;
+  if(p.y>H-28-insB)return;
   if(e.pointerId!=null){pid=e.pointerId;try{cv.setPointerCapture(e.pointerId)}catch(err){}}
   inputKind=kind;
+  /* a fresh aim replaces a queued shot (the new release will fire or queue again) */
+  for(var q=pend.length-1;q>=0;q--)if(pend[q].k==='fire')pend.splice(q,1);
   aiming=true;setAimFrom(p.x,p.y);
   if(e.cancelable)e.preventDefault();
-  draw();
 }
 function onMove(e){
   if(!aiming)return;
@@ -613,7 +641,7 @@ function onMove(e){
   var p=pointerPos(e);
   setAimFrom(p.x,p.y);
   if(e.cancelable)e.preventDefault();
-  draw();
+  if(!run)draw();
 }
 function onUp(e){
   if(!aiming)return;
@@ -622,20 +650,34 @@ function onUp(e){
   var p=e?pointerPos(e):{x:aimX,y:aimY};
   if(p)setAimFrom(p.x,p.y);
   aiming=false;pid=0;inputKind=null;
-  fire();
+  if(!fire()&&run&&!over&&current)queueAct('fire',aimAng);
   if(e&&e.cancelable)e.preventDefault();
 }
+/* cancel = stop aiming, never shoot. If the browser cancels the pointer but the finger is still
+   down, keep following it through the touch events instead. */
+function onCancel(e){
+  if(!aiming)return;
+  if(inputKind&&e&&eventKind(e)!==inputKind)return;
+  if(e&&e.pointerId!=null&&pid&&e.pointerId!==pid)return;
+  if(e&&e.type==='pointercancel'&&e.pointerType==='touch'&&touchN>0){inputKind='touch';pid=0;return}
+  aiming=false;pid=0;inputKind=null;aimGhost=null;
+  if(!run)draw();
+}
+function countTouches(e){touchN=e.touches?e.touches.length:0}
+cv.addEventListener('touchstart',countTouches,{passive:true});
+cv.addEventListener('touchend',countTouches,{passive:true});
+cv.addEventListener('touchcancel',countTouches,{passive:true});
 cv.addEventListener('pointerdown',onDown,{passive:false});
 cv.addEventListener('pointermove',onMove,{passive:false});
 cv.addEventListener('pointerup',onUp,{passive:false});
-cv.addEventListener('pointercancel',onUp,{passive:false});
+cv.addEventListener('pointercancel',onCancel,{passive:false});
 cv.addEventListener('touchstart',onDown,{passive:false});
 cv.addEventListener('touchmove',onMove,{passive:false});
 cv.addEventListener('touchend',onUp,{passive:false});
-cv.addEventListener('touchcancel',onUp,{passive:false});
+cv.addEventListener('touchcancel',onCancel,{passive:false});
 if(nextBtn)nextBtn.addEventListener('click',function(e){
   if(e)e.stopPropagation();
-  swap();
+  if(!swap()&&run&&!over&&current&&nextBall)queueAct('swap');
 });
 
 function tick(dt){
@@ -663,6 +705,19 @@ function tick(dt){
     var b=falling[k];
     b.life-=dt;b.vy+=760*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.rot+=(b.vx>0?1:-1)*dt*6;
     if(b.life<=0||b.y>H+80)falling.splice(k,1);
+  }
+  if(levelT>0){
+    levelT-=dt;
+    if(levelT<=0){
+      levelT=0;
+      if(!over){setLevel(level+1);cleared++;fillLevel()}
+    }
+  }
+  /* queued swap / shot */
+  if(pend.length&&canAct()){
+    var a=pend[0];
+    if(a.k==='swap'){pend.shift();if(nextBall)swap()}
+    else if(!aiming){pend.shift();aimAng=clampAim(a.ang);fire()}
   }
 }
 
@@ -808,7 +863,7 @@ function drawShooter(){
   /* shot countdown dots under the carriage */
   var dots=shotsMax,dwot=9,gap=5;
   var total=dots*dwot+(dots-1)*gap;
-  var dx=shootX-total/2,dy=Math.min(H-16,shootY+R*2.05);
+  var dx=shootX-total/2,dy=Math.min(H-16-insB,shootY+R*2.05);
   for(var i=0;i<dots;i++){
     ctx.beginPath();ctx.arc(dx+dwot/2+i*(dwot+gap),dy,dwot/2,0,Math.PI*2);
     ctx.fillStyle=i<shotsLeft?'#fce404':'rgba(0,0,0,.28)';
@@ -928,7 +983,7 @@ function resetState(){
   grid=[];falling=[];parts=[];floats=[];flying=null;
   current=null;nextBall=null;aiming=false;pid=0;aimPts=[];aimGhost=null;
   setScore(0);setLevel(1);combo=0;shotCount=0;shotsMax=6;shotsLeft=6;
-  busy=0;rowShift=0;rowDropping=false;celebrate=0;shake=0;
+  busy=0;rowShift=0;rowDropping=false;celebrate=0;shake=0;pend=[];levelT=0;
   lastSnap=null;lastBounces=0;lastPop=0;lastFall=0;cleared=0;topParity=0;
   over=false;
   if(recSlot)recSlot.innerHTML='';
@@ -989,20 +1044,33 @@ go.addEventListener('click',function(){
   }
   start();
 });
+function pauseGame(){
+  if(!run||over)return;
+  run=false;cancelAnimationFrame(raf);
+  aiming=false;pid=0;inputKind=null;aimGhost=null;
+  for(var q=pend.length-1;q>=0;q--)if(pend[q].k==='fire')pend.splice(q,1);
+  if(G.audio)G.audio.pauseBgm();
+  ovT.textContent='暫停中';
+  ovS.textContent='回到頁面後再開始';
+  go.textContent='繼續玩';
+  if(how)how.hidden=false;
+  if(ovcover)ovcover.hidden=false;
+  if(toLobby)toLobby.hidden=true;
+  if(recSlot)recSlot.innerHTML='';
+  ov.className='overlay bubstart';
+  ov.hidden=false;
+}
 d.addEventListener('visibilitychange',function(){
-  if(d.hidden&&run&&!over){
-    run=false;cancelAnimationFrame(raf);
-    if(G.audio)G.audio.pauseBgm();
-    ovT.textContent='暫停中';
-    ovS.textContent='回到頁面後再開始';
-    go.textContent='繼續玩';
-    if(how)how.hidden=false;
-    if(ovcover)ovcover.hidden=false;
-    if(toLobby)toLobby.hidden=true;
-    if(recSlot)recSlot.innerHTML='';
-    ov.className='overlay bubstart';
-    ov.hidden=false;
-  }
+  if(d.hidden)pauseGame();
+});
+G.saveOnLeave(function(){
+  if(score>best){best=score;G.setBest(KEY,best);if(elBest)elBest.textContent=best}
+});
+/* registered before the resize listeners below so the landscape flag is set before layout() runs */
+if(G.watchPortrait)G.watchPortrait(function(isLand){
+  landscape=!!isLand;
+  if(landscape)pauseGame();
+  else layout();
 });
 
 window.addEventListener('resize',layout);

@@ -159,9 +159,10 @@ function layout(){
   cv.width=W*dpr;cv.height=H*dpr;
   cv.style.width=W+'px';cv.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  var safeT=0,safeB=0;
+  var ins=G.insets?G.insets():{t:0,b:0},safeT=ins.t||0,safeB=ins.b||0;
+  /* bottom 80px + home bar stays clear for the 下一波 button so it never sits on the stall */
   map.t=56+safeT;
-  map.b=H-72-safeB;
+  map.b=H-80-safeB;
   map.l=16;
   map.r=W-16;
   pathW=Math.max(46,Math.min(60,Math.round(W*0.145)));
@@ -181,7 +182,15 @@ function layout(){
     {x:xL,y:T+mh*0.74},
     {x:mid,y:B-6}
   ];
+  var oldLen=pathLen;
   buildPathMeta();
+  if(oldLen>0&&pathLen>0&&Math.abs(pathLen-oldLen)>0.01){
+    var ratio=pathLen/oldLen;
+    for(var ei=0;ei<enemies.length;ei++){
+      var en=enemies[ei];en.dist*=ratio;
+      var ep=posAt(en.dist);en.x=ep.x;en.y=ep.y;en.ang=ep.ang;
+    }
+  }
   var old=pads.slice();
   pads=[];
   var padR=Math.max(18,Math.round(W*0.055));
@@ -262,7 +271,19 @@ function layout(){
     if(distToPath(dx,dy)<pathW*0.6+6)continue;
     decor.push({x:dx,y:dy,r:4+rng(i)*5,c:'#c8b48a',kind:'rock'});
   }
+  buildBgCache();
   draw();
+}
+/* grass, decor and path never change between layouts: paint them once */
+var bgCv=null;
+function buildBgCache(){
+  if(!bgCv)bgCv=d.createElement('canvas');
+  bgCv.width=W*dpr;bgCv.height=H*dpr;
+  var main=ctx;
+  ctx=bgCv.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  drawBg();drawPath();
+  ctx=main;
 }
 
 function wavePlan(n){
@@ -302,8 +323,8 @@ function spawnMob(spec,at){
 }
 
 function startWave(early){
-  if(!run||over||waving)return;
-  if(early&&bonus>0){setGold(gold+bonus);earned+=bonus;floatText(W/2,map.t+28,'+'+bonus+' 提前開波','#fce404');bonus=0}
+  if(!run||over||waving||paused)return;
+  if(early&&bonus>0){setGold(gold+bonus);earned+=bonus;floatText(W/2,map.t+28,'+'+bonus+' 開波獎勵','#fce404');bonus=0}
   waving=true;waiting=false;queue=wavePlan(wave);spawnT=0;
   hidePans();
   if(nextBtn)nextBtn.hidden=true;
@@ -323,7 +344,7 @@ function waveCleared(){
 }
 
 function showNext(){
-  if(!nextBtn||over||!run)return;
+  if(!nextBtn||over||!run||paused)return;
   nextBtn.hidden=false;
   nextBtn.textContent=bonus>0?('下一波  +'+bonus+' 金幣'):'下一波';
 }
@@ -345,9 +366,10 @@ function dockPan(el,y){
     el.style.bottom='calc(70px + env(safe-area-inset-bottom, 0px))';
   }
 }
-function openBuild(i){
+function openBuild(i,lock){
+  if(paused)return;
   sel={kind:'pad',i:i};
-  panLock=performance.now()+300;
+  if(lock)panLock=performance.now()+300;
   if(towPan)towPan.hidden=true;
   if(!buildPan)return;
   var html='';
@@ -364,9 +386,9 @@ function openBuild(i){
   dockPan(buildPan, pads[i]?pads[i].y:0);
   if(nextBtn&&!waving)nextBtn.hidden=true;
 }
-function openTower(i){
-  var tw=towers[i];if(!tw)return;
-  panLock=performance.now()+300;
+function openTower(i,lock){
+  var tw=towers[i];if(!tw||paused)return;
+  if(lock)panLock=performance.now()+300;
   sel={kind:'tower',i:i};
   if(buildPan)buildPan.hidden=true;
   if(!towPan)return;
@@ -385,15 +407,29 @@ function openTower(i){
   dockPan(towPan, tw.y);
   if(nextBtn&&!waving)nextBtn.hidden=true;
 }
+/* gold changed while a panel is open: only flip affordable state, never rebuild
+   (a rebuild mid-tap swallowed the press) */
+function setOff(b,off){
+  if(!b)return;
+  if(b.classList.contains('off')!==off)b.classList.toggle('off',off);
+  if(b.disabled!==off)b.disabled=off;
+}
 function refreshPan(){
   if(!sel)return;
-  if(sel.kind==='pad')openBuild(sel.i);
-  else openTower(sel.i);
+  if(sel.kind==='pad'){
+    if(!buildPan||buildPan.hidden)return;
+    var bs=buildPan.querySelectorAll('[data-type]');
+    for(var n=0;n<bs.length;n++){var k=KINDS[bs[n].getAttribute('data-type')];if(k)setOff(bs[n],gold<k.cost)}
+  }else{
+    var tw=towers[sel.i];
+    if(!tw||!towPan||towPan.hidden)return;
+    setOff(d.getElementById('upBtn'),tw.lv>=3||gold<KINDS[tw.type].up[tw.lv-1]);
+  }
 }
 
 function doBuild(padI,type){
   var pad=pads[padI],k=KINDS[type];
-  if(!pad||pad.tower||!k||gold<k.cost||over||!run)return false;
+  if(!pad||pad.tower||!k||gold<k.cost||over||!run||paused)return false;
   setGold(gold-k.cost);
   var tw={
     id:uid++,type:type,lv:1,x:pad.x,y:pad.y,pad:padI,cool:0.15,spent:k.cost,scale:0.2,pop:0.35,face:1
@@ -406,7 +442,7 @@ function doBuild(padI,type){
   return tw;
 }
 function doUpgrade(i){
-  var tw=towers[i];if(!tw||tw.lv>=3)return false;
+  var tw=towers[i];if(!tw||tw.lv>=3||paused)return false;
   var cost=KINDS[tw.type].up[tw.lv-1];
   if(gold<cost)return false;
   setGold(gold-cost);
@@ -416,7 +452,7 @@ function doUpgrade(i){
   return true;
 }
 function doSell(i){
-  var tw=towers[i];if(!tw)return false;
+  var tw=towers[i];if(!tw||paused)return false;
   var refund=Math.floor((tw.spent||KINDS[tw.type].cost)*7/10);
   setGold(gold+refund);
   if(pads[tw.pad])pads[tw.pad].tower=null;
@@ -636,11 +672,11 @@ function onTap(e){
   var p=canvasXY(e);
   for(var i=towers.length-1;i>=0;i--){
     var tw=towers[i];
-    if(Math.hypot(p.x-tw.x,p.y-(tw.y-16))<=30){openTower(i);return}
+    if(Math.hypot(p.x-tw.x,p.y-(tw.y-16))<=30){openTower(i,true);return}
   }
   for(var i=0;i<pads.length;i++){
     var pad=pads[i];
-    if(!pad.tower&&Math.hypot(p.x-pad.x,p.y-pad.y)<=pad.r+10){openBuild(i);return}
+    if(!pad.tower&&Math.hypot(p.x-pad.x,p.y-pad.y)<=pad.r+10){openBuild(i,true);return}
   }
   hidePans();
   if(waiting)showNext();
@@ -725,7 +761,6 @@ function roundRect(x,y,w,h,r){
 function drawPads(){
   for(var i=0;i<pads.length;i++){
     var p=pads[i],pop=p.pop||0;
-    if(pop>0)p.pop=Math.max(0,pop-0.016);
     var pr=p.r*(p.tower?0.92:1)+(pop>0?4:0);
     ctx.beginPath();ctx.ellipse(p.x,p.y+3,pr*1.05,pr*0.62,0,0,6.28);
     ctx.fillStyle='rgba(60,40,16,0.28)';ctx.fill();
@@ -870,8 +905,8 @@ function draw(){
   ctx.setTransform(dpr,0,0,dpr,ox*dpr,oy*dpr);
   ctx.fillStyle='#5aaa32';
   ctx.fillRect(-20,-20,W+40,H+40);
-  drawBg();
-  drawPath();
+  if(bgCv&&bgCv.width)ctx.drawImage(bgCv,0,0,W,H);
+  else{drawBg();drawPath()}
   drawPads();
   drawStall();
   drawRange();
@@ -893,6 +928,7 @@ function loop(now){
     tickTowers(step);
     tickShots(step);
     tickFx(step);
+    for(var pi=0;pi<pads.length;pi++)if(pads[pi].pop>0)pads[pi].pop=Math.max(0,pads[pi].pop-dt);
   }else{
     tickFx(dt);
   }
@@ -955,8 +991,11 @@ function showOver(){
 
 function showPause(){
   paused=true;
+  hidePans();
+  if(nextBtn)nextBtn.hidden=true;
+  if(spdBtn)spdBtn.hidden=true;
   ovT.textContent='暫停中';
-  ovS.textContent='回到頁面後再繼續守衛。';
+  ovS.textContent='準備好了再按「繼續」守衛。';
   go.textContent='繼續';
   if(how)how.hidden=false;
   if(ovcover)ovcover.hidden=false;
@@ -966,8 +1005,11 @@ function showPause(){
   ov.hidden=false;
 }
 function resume(){
+  if(rotWatch&&rotWatch.isLandscape())return;
   paused=false;
   ov.hidden=true;
+  if(spdBtn)spdBtn.hidden=false;
+  if(waiting)showNext();
   if(G.audio){G.audio.unlock();G.audio.resumeBgm()}
   last=performance.now();
   cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
@@ -984,6 +1026,14 @@ d.addEventListener('visibilitychange',function(){
     if(G.audio)G.audio.pauseBgm();
   }
 });
+function saveRun(){if(run&&score>best){best=score;G.setBest(KEY,best);if(bestLine)bestLine.textContent='最高分 '+best}}
+if(G.saveOnLeave)G.saveOnLeave(saveRun);
+var rotWatch=G.watchPortrait?G.watchPortrait(function(land){
+  if(land){
+    if(run&&!over&&!paused)showPause();
+    if(G.audio)G.audio.pauseBgm();
+  }
+}):null;
 window.addEventListener('resize',layout);
 if(window.visualViewport)window.visualViewport.addEventListener('resize',layout);
 layout();requestAnimationFrame(layout);

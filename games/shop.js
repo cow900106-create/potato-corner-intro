@@ -7,7 +7,7 @@ var elMoney=d.getElementById('money'),elLost=d.getElementById('lost'),elHearts=d
 var elCusts=d.getElementById('custs');
 var elRaws=d.getElementById('raws'),elFryers=d.getElementById('fryers'),elFlavs=d.getElementById('flavs');
 var elTrays=d.getElementById('trays'),elDrinks=d.getElementById('drinks');
-var trashBtn=d.getElementById('trashBtn'),pauseBtn=d.getElementById('pauseBtn'),muteBtn=d.getElementById('muteBtn');
+var trashBtn=d.getElementById('trashBtn'),pauseBtn=d.getElementById('pauseBtn'),muteBtn=d.getElementById('muteBtn'),again=d.getElementById('again');
 var KEY='pcGameShopBest';
 var best=G.getBest(KEY);
 var SEATS=4,CUST_MARGIN=8,TRAYS=6;
@@ -32,7 +32,16 @@ var FLAV={
 };
 var FOODS=['fries','loopy','pops'],FLAVS=['onion','bbq','cheese','chili'];
 var SKINS=['a','b','c','d'];
-var run=false,money=0,lost=0,pendingOver=0,fryers=[],trays=[],drinks=[],sel=null;
+var preImgs=[];
+function preload(){
+  var l=[IMG+'fryer-basket-empty.webp',IMG+'cup-empty.webp',IMG+'coin.webp',IMG+'trash.webp'];
+  FOODS.forEach(function(k){l.push(FOOD[k].img,FOOD[k].bin);['cook','ready','burnt'].forEach(function(s){l.push(IMG+'fryer-'+k+'-'+s+'.webp')})});
+  DRINK_IDS.forEach(function(k){l.push(DRINKS[k].img,DRINKS[k].machine)});
+  FLAVS.forEach(function(k){l.push(FLAV[k].img)});
+  SKINS.forEach(function(k){['idle','happy','angry'].forEach(function(m){l.push(IMG+'cust-'+k+'-'+m+'.webp')})});
+  l.forEach(function(src){var i=new Image();i.src=src;preImgs.push(i)});
+}
+var run=false,paused=false,newBest=false,money=0,lost=0,pendingOver=0,fryers=[],trays=[],drinks=[],sel=null;
 var custs=[],spawnT=0,uid=1,last=0,raf=0,toastT=0,toastMsg='',dirty=true,coins=[];
 function mark(){dirty=true}
 function L(){
@@ -448,8 +457,7 @@ function trash(){
     for(var i=0;i<trays.length;i++)if(trays[i]&&trays[i].id===sel&&!trays[i].shaking){trays[i]=null;sel=null;render();return}
     for(var i=0;i<drinks.length;i++)if(drinks[i].cup&&drinks[i].cup.id===sel){drinks[i].cup=null;sel=null;render();return}
   }
-  for(var i=0;i<trays.length;i++)if(trays[i]&&!trays[i].shaking&&!trays[i].flavor){trays[i]=null;render();return}
-  toast('先點要丟掉的餐點');
+  toast('先點一份餐再丟');
 }
 
 function findItem(id){
@@ -522,7 +530,7 @@ function autoServe(id){
 function tapTray(id){
   if(!run)return;
   var found=findItem(id);
-  if(found&&found.it&&found.it.shaking>0)return;
+  if(found&&found.it&&found.it.shaking>0){found.it.serveQ=true;return}
   if(autoServe(id))return;
   sel=(sel===id)?null:id;
   render();
@@ -602,6 +610,7 @@ function update(dt){
     p.shaking-=dt;
     if(p.shaking<=0){
       p.shaking=0;sfxDing();mark();
+      if(p.serveQ){p.serveQ=false;tapTray(p.id)}
     }
   });
   drinks.forEach(function(m,i){
@@ -615,9 +624,10 @@ function update(dt){
   custs.forEach(function(c){
     if(c.arrive>0){c.arrive-=dt;if(c.arrive<0)c.arrive=0;return}
     if(c.leave){c.leaveT-=dt;return}
+    if(pendingOver>0)return;
     c.patience-=dt;
     if(c.patience<=0){
-      c.leave='gone';c.leaveT=0.55;lost+=1;syncLives();
+      c.leave='gone';c.leaveT=0.55;lost=Math.min(3,lost+1);syncLives();
       sfxLeave();toast('客人走了');mark();
       if(lost>=3)pendingOver=0.45;
     }
@@ -667,9 +677,6 @@ function render(){
     html+='</button>';
   }
   elCusts.innerHTML=html;
-  [].forEach.call(elCusts.querySelectorAll('.cust'),function(btn){
-    btn.addEventListener('click',function(){tapCust(+btn.getAttribute('data-slot'))});
-  });
   if(custs.some(function(c){return c.fromDoor})){
     requestAnimationFrame(function(){
       requestAnimationFrame(function(){
@@ -703,15 +710,6 @@ function render(){
   }
   if(elTrays){
     elTrays.innerHTML=trays.map(function(it,i){return slotHtml(it,i)}).join('');
-    [].forEach.call(elTrays.querySelectorAll('.item'),function(el){
-      bindItem(el,+el.getAttribute('data-id'));
-    });
-    [].forEach.call(elTrays.querySelectorAll('.slot.tray'),function(btn){
-      btn.addEventListener('click',function(){
-        var i=+btn.getAttribute('data-i');
-        if(trays[i])tapTray(trays[i].id);
-      });
-    });
   }
 
   elFryers.innerHTML=fryers.map(function(f,i){
@@ -726,9 +724,6 @@ function render(){
       +'<span class="smoke" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
     return '<button class="cell fryer '+st+'" data-i="'+i+'" type="button"><span class="ring" style="--p:'+pct+'"></span><img class="art" src="'+art+'" alt="" draggable="false">'+fx+'<span class="plab">'+lab+'</span></button>';
   }).join('');
-  [].forEach.call(elFryers.querySelectorAll('.fryer'),function(btn){
-    btn.addEventListener('click',function(){tapFryer(+btn.getAttribute('data-i'))});
-  });
 
   elDrinks.innerHTML=drinks.map(function(m,i){
     var kind=m.kind||DRINK_IDS[i];
@@ -738,26 +733,58 @@ function render(){
     var cup=m.cup?'<img class="cup-out item'+(m.cup.id===sel?' picked':'')+'" data-id="'+m.cup.id+'" src="'+drinkOf(m.cup).img+'" alt="" draggable="false">':'<img class="cup-badge" src="'+dk.img+'" alt="" draggable="false">';
     return '<button class="cell drink-eq kind-'+kind+' is-'+st+(m.t>=0?' busy':'')+'" data-i="'+i+'" type="button" aria-label="'+dk.name+'"><img class="art" src="'+dk.machine+'" alt="" draggable="false"><i class="drink-fill" style="height:'+(fillPct*22)+'px"></i>'+cup+'</button>';
   }).join('');
-  [].forEach.call(elDrinks.querySelectorAll('.drink-eq'),function(btn){
-    btn.addEventListener('click',function(){takeDrink(+btn.getAttribute('data-i'))});
-  });
-  [].forEach.call(elDrinks.querySelectorAll('.cup-out'),function(el){
-    bindItem(el,+el.getAttribute('data-id'));
-  });
 
   var tip=d.getElementById('toast');
   if(!tip){
     tip=d.createElement('div');tip.id='toast';tip.className='toast';
     d.getElementById('stage').appendChild(tip);
   }
-  tip.textContent=toastMsg;
-  tip.className='toast'+(toastT>0?' on':'');
+  syncToast(tip);
+}
+function syncToast(tip){
+  var cls='toast'+(toastT>0?' on':'');
+  if(tip.textContent!==toastMsg)tip.textContent=toastMsg;
+  if(tip.className!==cls)tip.className=cls;
 }
 
-function bindItem(el,id){
-  el.addEventListener('click',function(e){e.stopPropagation();if(skipClick){skipClick=false;return}tapTray(id)});
-  el.addEventListener('pointerdown',function(e){onDragStart(e,id,el)});
+/* one listener per container, so a tap still lands if the buttons were re-rendered mid-tap */
+function hitIn(box,e,q){
+  var t=e.target&&e.target.closest?e.target.closest(q):null;
+  if((!t||!box.contains(t))&&e.target===box&&e.clientX!=null){
+    var p=d.elementFromPoint(e.clientX,e.clientY);
+    t=p&&p.closest?p.closest(q):null;
+  }
+  return t&&box.contains(t)?t:null;
 }
+function itemTap(e,box){
+  var it=hitIn(box,e,'.item[data-id]');
+  if(!it)return false;
+  tapTray(+it.getAttribute('data-id'));
+  return true;
+}
+elCusts.addEventListener('click',function(e){var b=hitIn(elCusts,e,'.cust[data-slot]');if(b)tapCust(+b.getAttribute('data-slot'))});
+elTrays.addEventListener('click',function(e){
+  if(skipClick){skipClick=false;return}
+  if(itemTap(e,elTrays))return;
+  var b=hitIn(elTrays,e,'.slot.tray[data-i]');
+  if(b){var i=+b.getAttribute('data-i');if(trays[i])tapTray(trays[i].id)}
+});
+elFryers.addEventListener('click',function(e){var b=hitIn(elFryers,e,'.fryer[data-i]');if(b)tapFryer(+b.getAttribute('data-i'))});
+elDrinks.addEventListener('click',function(e){
+  if(skipClick){skipClick=false;return}
+  if(itemTap(e,elDrinks))return;
+  var b=hitIn(elDrinks,e,'.drink-eq[data-i]');
+  if(b)takeDrink(+b.getAttribute('data-i'));
+});
+function itemDown(box){
+  box.addEventListener('pointerdown',function(e){
+    var it=e.target&&e.target.closest?e.target.closest('.item[data-id]'):null;
+    if(it&&box.contains(it))onDragStart(e,+it.getAttribute('data-id'),it);
+  });
+}
+itemDown(elTrays);itemDown(elDrinks);
+/* a drag that ended without a click must not swallow the next tap */
+d.addEventListener('pointerdown',function(){skipClick=false},true);
 
 var drag=null,skipClick=false,ghost=null;
 function onDragStart(e,id,el){
@@ -829,7 +856,7 @@ function paint(){
     if(fill)fill.style.height=((m.t<0?0:Math.min(1,m.t/cfgP.drink))*22)+'px';
   });
   var tip=d.getElementById('toast');
-  if(tip){tip.textContent=toastMsg;tip.className='toast'+(toastT>0?' on':'')}
+  if(tip)syncToast(tip);
 }
 
 function loop(ts){
@@ -847,20 +874,36 @@ function showHud(on){
   if(on)d.body.classList.add('playing');
   else d.body.classList.remove('playing');
 }
+function saveBest(){if(money>best){best=money;newBest=true;G.setBest(KEY,best)}}
+function showAgain(on){if(again)again.style.display=on?'':'none'}
 function pauseGame(){
-  if(!run)return;
-  run=false;cancelAnimationFrame(raf);stopAllSfx();
+  if(!run||pendingOver>0)return;
+  run=false;paused=true;cancelAnimationFrame(raf);stopAllSfx();
   if(G.audio)G.audio.stopBgm();
+  saveBest();
+  if(drag){drag=null;if(ghost){ghost.remove();ghost=null}}
   ov.classList.remove('runstart','shopstart');if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
   showHud(false);
-  ovT.textContent='暫停中';ovS.textContent='點按鈕再開始';
-  go.textContent='重新開始';go.dataset.next='';ov.hidden=false;
+  ovT.textContent='暫停中';ovS.innerHTML='營業額 $'+money+'，走掉 '+lost+'/3<br>點「繼續」接著營業';
+  go.textContent='繼續';go.dataset.next='';showAgain(true);ov.hidden=false;
+}
+function resume(){
+  if(!paused)return;
+  paused=false;run=true;
+  unlockAudio();
+  if(G.audio)G.audio.startBgm('shop');
+  ov.hidden=true;showAgain(false);
+  showHud(true);
+  mark();syncSizzle();
+  last=performance.now();
+  cancelAnimationFrame(raf);
+  raf=requestAnimationFrame(loop);
 }
 
 function start(){
   unlockAudio();
   if(G.audio)G.audio.startBgm('shop');
-  money=0;lost=0;pendingOver=0;run=true;ov.hidden=true;ov.classList.remove('runstart','shopstart');
+  money=0;lost=0;pendingOver=0;run=true;paused=false;newBest=false;showAgain(false);ov.hidden=true;ov.classList.remove('runstart','shopstart');
   if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
   showHud(true);
   resetRound();
@@ -869,8 +912,8 @@ function start(){
   raf=requestAnimationFrame(loop);
 }
 
-function pauseEnd(title,msg,again){
-  run=false;cancelAnimationFrame(raf);stopAllSfx();
+function pauseEnd(title,msg,againTxt){
+  run=false;paused=false;showAgain(false);cancelAnimationFrame(raf);stopAllSfx();
   if(G.audio)G.audio.stopBgm();
   toastT=0;toastMsg='';
   var tip=d.getElementById('toast');
@@ -879,19 +922,20 @@ function pauseEnd(title,msg,again){
   if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
   showHud(false);
   ovT.textContent=title;
-  ovS.innerHTML=msg;go.textContent=again;ov.hidden=false;
+  ovS.innerHTML=msg;go.textContent=againTxt;ov.hidden=false;
 }
 
 function gameOver(){
   stopAllSfx();sfxOver();
-  var nb=money>best;if(nb){best=money;G.setBest(KEY,best)}
+  saveBest();var nb=newBest;
   pauseEnd('客人走光了','營業額 <span class="big">$'+money+'</span><br>'+(nb?'新的最高分！':'最高分 $'+best)+G.pickHtml(),'再玩一次');
 }
 
 go.addEventListener('click',function(){
   unlockAudio();
-  start();
+  if(paused)resume();else start();
 });
+if(again)again.addEventListener('click',function(){unlockAudio();start()});
 function firstUnlock(){unlockAudio();d.removeEventListener('pointerdown',firstUnlock,true)}
 d.addEventListener('pointerdown',firstUnlock,true);
 if(G.audio){G.audio.configure({key:MUTE_KEY,button:muteBtn});muted=G.audio.muted;syncMuteBtn()}
@@ -900,15 +944,9 @@ else if(muteBtn)muteBtn.addEventListener('click',toggleMute);
 if(trashBtn)trashBtn.addEventListener('click',trash);
 if(pauseBtn)pauseBtn.addEventListener('click',pauseGame);
 d.addEventListener('visibilitychange',function(){
-  if(d.hidden&&run){
-    run=false;cancelAnimationFrame(raf);stopAllSfx();
-    if(G.audio)G.audio.stopBgm();
-    ov.classList.remove('runstart','shopstart');if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
-    showHud(false);
-    ovT.textContent='暫停中';ovS.textContent='回到頁面後再開始';
-    go.textContent='重新開始';go.dataset.next='';ov.hidden=false;
-  }
+  if(d.hidden&&run)pauseGame();
 });
+G.saveOnLeave(function(){if(run||paused)saveBest()});
 
 window.PCShop={
   start:start,
@@ -1007,4 +1045,6 @@ window.PCShop={
 };
 
 lost=0;money=0;resetRound();
+preload();
+if(best>0)ovS.appendChild(d.createTextNode('　最高 $'+best));
 })();

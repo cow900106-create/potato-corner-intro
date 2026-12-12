@@ -3,7 +3,7 @@ var d=document,G=window.PCGames;
 var cv=d.getElementById('stage'),ctx=cv.getContext('2d');
 var wrap=d.getElementById('wrap');
 var ov=d.getElementById('ov'),ovT=d.getElementById('ovT'),ovS=d.getElementById('ovS'),go=d.getElementById('go'),how=d.getElementById('how'),ovlogo=d.getElementById('ovlogo'),hud=d.getElementById('hud'),fine=d.getElementById('fine');
-var elScore=d.getElementById('score'),elDist=d.getElementById('dist'),elBest=d.getElementById('best');
+var elScore=d.getElementById('score'),elDist=d.getElementById('dist'),elBest=d.getElementById('best'),again=d.getElementById('again');
 var KEY='pcGameRunBest',KEYD='pcGameRunBestDist';
 var W=0,H=0,dpr=1,focal=1,horizon=0,camH=1.8;
 var LANE=1.22,NEAR=5.7,FAR=78,ROAD=1.52;
@@ -12,7 +12,7 @@ var FEET=0.84; // player a little lower so the track fills more of the phone
 var HORIZON=0.13; // just a sliver of clean sky above the vanishing point
 var PERSP=0.34; // vertical falloff
 var PERSP_X=0.13; // still wide in mid-ground, but the far tip eases more naturally
-var run=false,frozen=false,crashing=false,crashT=0,last=0,raf=0,camZ=0,speed=0,dist=0,score=0,coins=0,pops=[];
+var run=false,paused=false,newBest=false,jumpBuf=0,rollBuf=false,shownScore=-1,shownDist=-1,frozen=false,crashing=false,crashT=0,last=0,raf=0,camZ=0,speed=0,dist=0,score=0,coins=0,pops=[];
 var best=G.getBest(KEY),bestDist=G.getBest(KEYD);
 elBest.textContent=best;elDist.textContent=0;
 var player={lane:0,x:0,y:0,vy:0,state:'run',rollT:0,tilt:0,landT:0};
@@ -38,7 +38,8 @@ var IM={
 var FLAVS=['onion','bbq','cheese','chili'];
 function img(src){var i=new Image();i.src=src;return i}
 function ready(im){return im&&im.complete&&im.naturalWidth>0}
-function setScore(n){score=Math.max(0,n);elScore.textContent=score}
+function setScore(n){score=Math.max(0,n);if(score!==shownScore){shownScore=score;elScore.textContent=score}}
+function setDist(){var n=Math.floor(dist);if(n!==shownDist){shownDist=n;elDist.textContent=String(n)}}
 
 function size(){
   var r=cv.parentNode.getBoundingClientRect();
@@ -90,15 +91,19 @@ bindLock(d,'touchmove',function(e){
 });
 
 function onDown(x,y){sx=x;sy=y;sAt=performance.now();swiping=true}
-function onUp(x,y){
-  if(!swiping)return;swiping=false;
-  if(!run||crashing)return;
+/* fire as soon as the finger passes the threshold; the rest of that gesture is ignored */
+function onSwipe(x,y){
+  if(!swiping)return;
   var dx=x-sx,dy=y-sy,adx=Math.abs(dx),ady=Math.abs(dy);
   if(adx<28&&ady<28)return;
+  swiping=false;
+  if(!run||crashing)return;
   if(adx>ady){if(dx>0)shift(1);else shift(-1)}
   else{if(dy<0)jump();else roll()}
 }
+function onUp(x,y){onSwipe(x,y);swiping=false}
 cv.addEventListener('pointerdown',function(e){onDown(e.clientX,e.clientY);try{cv.setPointerCapture(e.pointerId)}catch(_){} e.preventDefault()});
+cv.addEventListener('pointermove',function(e){onSwipe(e.clientX,e.clientY)});
 cv.addEventListener('pointerup',function(e){onUp(e.clientX,e.clientY)});
 cv.addEventListener('pointercancel',function(){swiping=false});
 d.addEventListener('keydown',function(e){
@@ -133,13 +138,18 @@ function supportY(){
 function jump(){
   if(player.state==='roll')return;
   var fl=supportY();
-  if(player.y>fl+0.12)return;
+  if(player.y>fl+0.12){jumpBuf=0.15;rollBuf=false;return}
+  jumpBuf=0;rollBuf=false;
   player.state='jump';player.vy=10.0;player.y=fl+0.02;player.landT=0;
   sfx('jump');
 }
 function roll(){
   var fl=supportY();
-  if(player.state==='jump'&&player.y>fl+0.3)return;
+  if(player.state==='jump'&&player.y>fl+0.3){
+    /* mid-air: drop fast, roll on landing */
+    player.vy=Math.min(player.vy,-18);rollBuf=true;jumpBuf=0;return;
+  }
+  jumpBuf=0;rollBuf=false;
   player.state='roll';player.rollT=0.82;player.vy=0;player.y=fl;
   sfx('roll');
 }
@@ -148,7 +158,7 @@ function roll(){
 function resetWorld(){
   objs=[];pops=[];camZ=0;speed=19;dist=0;coins=0;setScore(0);
   player.lane=0;player.x=0;player.y=0;player.vy=0;player.state='run';player.rollT=0;player.tilt=0;player.landT=0;
-  crashing=false;crashT=0;
+  crashing=false;crashT=0;jumpBuf=0;rollBuf=false;setDist();
   var base=camZ+NEAR;
   nextZ=base+72;
   seedChain(base+8,0,5,1.85,0.45,0.45);
@@ -187,7 +197,7 @@ function spawnRow(){
   var gap=Math.max(20,speed*0.95);
   nextZ=z+gap;
   var r=Math.random();
-  var easy=dist<55;
+  var easy=dist<200;
   if(easy){
     if(r<.22){
       var lane=(Math.random()*3|0)-1;
@@ -233,7 +243,7 @@ function spawnRow(){
   }else if(r<.78){
     var L=(Math.random()*3|0)-1;
     place(z,L,'pops');
-    if(Math.random()<.5)seedChain(z,((L+1)%3)-1,4,1.85,0.45,0.45);
+    if(Math.random()<.5)seedChain(z,((L+2)%3)-1,4,1.85,0.45,0.45);
   }else{
     var L=(Math.random()*3|0)-1;
     place(z,L, Math.random()<.5?'drink':'fries');
@@ -263,12 +273,13 @@ function playerBox(){
   return {x:player.x,w:body*0.62,y:player.y,h:h,z:camZ+NEAR+1.15};
 }
 
-function collide(o){
+function collide(o,dt){
   var pb=playerBox();
   var rel=o.z-pb.z;
   var zLen=o.len||0.55;
-  var sweep=Math.max(1.4,speed*0.10);
-  if(rel>sweep||rel<-zLen)return false;
+  /* swept window: just this frame's travel, wider than one step so nothing tunnels */
+  var sweep=Math.max(0.6,speed*(dt||0.016)*1.2);
+  if(rel>sweep||rel<-zLen-speed*(dt||0.016))return false;
   var ox=laneX(o.lane);
   if(Math.abs(ox-pb.x)>LANE*0.48)return false;
   if(o.typ==='coin'){
@@ -296,10 +307,10 @@ function update(dt){
     if(crashT>0.6)end();
     return;
   }
-  speed=Math.min(36,19+17*(1-Math.exp(-Math.max(0,dist)/300)));
+  speed=Math.min(36,19+17*(1-Math.exp(-Math.max(0,dist)/700)));
   camZ+=speed*dt;
   dist=camZ*1.15;
-  elDist.textContent=String(Math.floor(dist));
+  setDist();
   setScore(Math.floor(dist)+coins);
 
   var tx=laneX(player.lane);
@@ -320,11 +331,16 @@ function update(dt){
       var boarded=wasJump&&fl>0.2;
       player.y=fl;player.vy=0;
       if(wasJump){player.state='run';player.landT=0.16;if(boarded)sfx('board')}
+      if(rollBuf){rollBuf=false;roll()}
     }else if(player.state==='run'&&player.y>fl+0.15){
       player.state='jump';
     }
   }
   if(player.landT>0)player.landT=Math.max(0,player.landT-dt);
+  if(jumpBuf>0){
+    jumpBuf-=dt;
+    if(player.state==='run'&&player.y<=supportY()+0.12)jump();
+  }
 
   if(camZ+FAR>nextZ)spawnRow();
 
@@ -341,7 +357,7 @@ function update(dt){
         if(q.kind==='train'&&o.z>=q.z-0.2&&o.z<=q.z+(q.len||10.4)){o.wy=1.52}
       }
     }
-    if(!o.hit&&collide(o)){
+    if(!o.hit&&collide(o,dt)){
       if(o.typ==='coin'){
         o.hit=1;coins+=15;setScore(Math.floor(dist)+coins);
         var prj=proj(laneX(o.lane),o.wy!=null?o.wy:0.45,o.z-camZ);
@@ -732,7 +748,35 @@ function loop(ts){
   if(run)raf=requestAnimationFrame(loop);
 }
 
+function saveBest(){
+  if(score>best){best=score;newBest=true;G.setBest(KEY,best);elBest.textContent=best}
+  if(dist>bestDist){bestDist=dist;G.setBest(KEYD,Math.floor(bestDist))}
+}
+function showAgain(on){if(again)again.style.display=on?'':'none'}
+function pause(){
+  if(!run||crashing)return;
+  run=false;paused=true;swiping=false;cancelAnimationFrame(raf);
+  if(G.audio)G.audio.stopBgm();
+  saveBest();
+  ov.classList.remove('runstart');if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
+  if(hud)hud.hidden=true;
+  d.body.classList.remove('playing');
+  ovT.textContent='暫停中';ovS.innerHTML='已跑 '+Math.floor(dist)+' 公尺，分數 '+score+'<br>點「繼續」接著跑';
+  go.textContent='繼續';showAgain(true);ov.hidden=false;
+}
+function resume(){
+  if(!paused)return;
+  paused=false;run=true;swiping=false;ov.hidden=true;showAgain(false);
+  if(hud)hud.hidden=false;
+  d.body.classList.add('playing');
+  if(G.audio){G.audio.unlock();G.audio.startBgm('run')}
+  size();
+  last=performance.now();
+  cancelAnimationFrame(raf);
+  raf=requestAnimationFrame(loop);
+}
 function start(){
+  paused=false;newBest=false;showAgain(false);
   resetWorld();run=true;ov.hidden=true;ov.classList.remove('runstart');
   if(how)how.hidden=true;if(fine)fine.hidden=true;
   if(hud)hud.hidden=false;
@@ -745,11 +789,10 @@ function start(){
 }
 
 function end(){
-  run=false;crashing=false;cancelAnimationFrame(raf);draw();
+  run=false;paused=false;crashing=false;cancelAnimationFrame(raf);draw();
   if(G.audio){G.audio.stopBgm();G.audio.play('over')}
   setScore(Math.floor(dist)+coins);
-  var nb=score>best;if(nb){best=score;G.setBest(KEY,best);elBest.textContent=best}
-  if(dist>bestDist){bestDist=dist;G.setBest(KEYD,Math.floor(bestDist))}
+  saveBest();var nb=newBest;
   ov.classList.remove('runstart');
   if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
   if(hud)hud.hidden=true;
@@ -759,19 +802,13 @@ function end(){
   go.textContent='再玩一次';ov.hidden=false;
 }
 
-go.addEventListener('click',start);
+go.addEventListener('click',function(){if(paused)resume();else start()});
+if(again)again.addEventListener('click',start);
 if(G.audio)G.audio.configure({key:'pcGameRunMuted',button:d.getElementById('muteBtn')});
 d.addEventListener('visibilitychange',function(){
-  if(d.hidden&&run&&!crashing){
-    run=false;cancelAnimationFrame(raf);
-    if(G.audio)G.audio.stopBgm();
-    ov.classList.remove('runstart');if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
-    if(hud)hud.hidden=true;
-    d.body.classList.remove('playing');
-    ovT.textContent='暫停中';ovS.textContent='回到頁面後再開始';
-    go.textContent='重新開始';ov.hidden=false;
-  }
+  if(d.hidden&&run&&!crashing)pause();
 });
+G.saveOnLeave(function(){if(run||paused)saveBest()});
 window.addEventListener('resize',size);
 if(window.visualViewport)window.visualViewport.addEventListener('resize',size);
 // test hook for screenshots
@@ -780,7 +817,7 @@ window.PCRun={
   jump:jump,roll:roll,shift:shift,
   freeze:function(on){frozen=!!on;if(frozen)draw()},
   setLane:function(n){player.lane=Math.max(-1,Math.min(1,n));player.x=laneX(player.lane)},
-  setCam:function(z){camZ=z;dist=camZ*1.15;elDist.textContent=String(Math.floor(dist));setScore(Math.floor(dist)+coins)},
+  setCam:function(z){camZ=z;dist=camZ*1.15;setDist();setScore(Math.floor(dist)+coins)},
   setState:function(s){
     player.state=s;player.tilt=0;player.landT=0;
     if(s==='roll'){player.rollT=0.7;player.y=0;player.vy=0}

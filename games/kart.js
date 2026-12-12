@@ -56,6 +56,7 @@ var assetsReady=false, assetsWarmP=null, starting=false;
 var bgCache=null, bgDirty=1, lastCssW=0, lastCssH=0, lastDPR=0;
 var recFrames=null, recNeed=0, recResolve=null;
 var noiseBuf=null, noiseQueued=false;
+var paused=0, padPtr={}, heartsN=-1, hudTxt={}, hudAt=0, rotWatch=null;
 
 /* ---------- audio ---------- */
 var actx=null, master=null, unlocked=false, muted=false;
@@ -194,7 +195,7 @@ function tickEngine(){
     eng.src.frequency.setTargetAtTime(f,t,0.05);
     if(eng.src2)eng.src2.frequency.setTargetAtTime(f*0.5,t,0.05);
     if(eng.filt)eng.filt.frequency.setTargetAtTime(280+p*900,t,0.08);
-    var vol=(state==='racing'||state==='count')?(0.04+p*0.10):0.0001;
+    var vol=(!paused&&(state==='racing'||state==='count'))?(0.04+p*0.10):0.0001;
     if(player.boostT>0)vol+=0.04;
     eng.gain.gain.setTargetAtTime(vol,t,0.08);
     if(eng.ng)eng.ng.gain.setTargetAtTime(0.02+p*0.05,t,0.1);
@@ -292,7 +293,7 @@ function buildBgmBuf(){
   return off.startRendering();
 }
 function bgmTargetVol(){
-  if(!bgmWanted||muted||document.hidden)return 0.0001;
+  if(!bgmWanted||muted||document.hidden||paused)return 0.0001;
   if(state!=='count'&&state!=='racing')return 0.0001;
   return BGM_VOL;
 }
@@ -341,6 +342,7 @@ function stopBgm(fade){
 }
 function onVisChange(){
   if(document.hidden){
+    if(state==='count'||state==='racing')showPause();
     setBgmLevel();
     if(actx&&actx.state==='running')actx.suspend().catch(function(){});
   }else{
@@ -508,6 +510,10 @@ function resetRace(){
 function bindLock(el,type,fn){el.addEventListener(type,fn,{passive:false})}
 function onKey(e,down){
   var k=e.key;
+  if(paused){
+    if(down&&(k==='Enter'||k===' ')){e.preventDefault();resumeRace()}
+    return;
+  }
   if(k==='ArrowLeft'||k==='a'||k==='A')keys.l=down;
   if(k==='ArrowRight'||k==='d'||k==='D')keys.r=down;
   if(down&&(k===' '||k==='Spacebar'||k==='k'||k==='K')){useItem(player);if(k===' ')e.preventDefault()}
@@ -534,27 +540,53 @@ function syncSteerBtns(){
   if(btnL)btnL.classList.toggle('on', !!(padL||keys.l));
   if(btnR)btnR.classList.toggle('on', !!(padR||keys.r));
 }
-function bindPad(btn,side){
-  if(!btn)return;
-  function down(e){
-    unlockAudio();
-    if(side==='l')padL=1;else padR=1;
-    syncSteerBtns();
-    try{btn.setPointerCapture(e.pointerId)}catch(err){}
-    if(e.cancelable)e.preventDefault();
-    e.stopPropagation();
-  }
-  function up(e){
-    if(side==='l')padL=0;else padR=0;
-    syncSteerBtns();
-    if(e.cancelable)e.preventDefault();
-    e.stopPropagation();
-  }
-  bindLock(btn,'pointerdown',down);
-  btn.addEventListener('pointerup',up);
-  btn.addEventListener('pointercancel',up);
+/* ◀▶ as one pad: each finger steers toward the nearer button, so a thumb can rock
+   between them; releasing a finger drops only that finger, releasing all stops steering */
+function padSide(e){
+  var a=btnL.getBoundingClientRect(), b=btnR.getBoundingClientRect();
+  var ax=a.left+a.width/2-e.clientX, ay=a.top+a.height/2-e.clientY;
+  var bx=b.left+b.width/2-e.clientX, by=b.top+b.height/2-e.clientY;
+  return ax*ax+ay*ay<=bx*bx+by*by?'l':'r';
 }
-function preventPage(e){if(e.cancelable)e.preventDefault()}
+function syncPadPtr(){
+  var l=0,r=0,k;
+  for(k in padPtr){if(padPtr[k]==='l')l=1;else r=1}
+  padL=l;padR=r;
+  syncSteerBtns();
+}
+function clearPad(){padPtr={};padL=0;padR=0;syncSteerBtns()}
+function bindPad(el){
+  if(!el||!btnL||!btnR)return;
+  bindLock(el,'pointerdown',function(e){
+    unlockAudio();
+    padPtr[e.pointerId]=padSide(e);
+    try{el.setPointerCapture(e.pointerId)}catch(err){}
+    syncPadPtr();
+    if(e.cancelable)e.preventDefault();
+    e.stopPropagation();
+  });
+  el.addEventListener('pointermove',function(e){
+    if(!(e.pointerId in padPtr))return;
+    var v=padSide(e);
+    if(v!==padPtr[e.pointerId]){padPtr[e.pointerId]=v;syncPadPtr()}
+  });
+  function up(e){
+    if(!(e.pointerId in padPtr))return;
+    delete padPtr[e.pointerId];
+    syncPadPtr();
+    if(e.cancelable)e.preventDefault();
+    e.stopPropagation();
+  }
+  el.addEventListener('pointerup',up);
+  el.addEventListener('pointercancel',up);
+  el.addEventListener('lostpointercapture',up);
+}
+function preventPage(e){
+  /* let the start / finish card scroll on short screens */
+  var t=e.target;
+  if(t&&t.closest&&t.closest('.overlay'))return;
+  if(e.cancelable)e.preventDefault();
+}
 
 /* ---------- sim ---------- */
 function wrapDiff(a,b){
@@ -689,7 +721,7 @@ function hurtPlayer(kind){
   sfxHurt();
   showHurtTip();
   spark(player.z,player.x,14);
-  syncHud();
+  syncHud(true);
   if(player.lives<=0)finishRace('out');
   return 'hurt';
 }
@@ -829,7 +861,7 @@ function rollStart(dt){
 }
 function update(dt){
   if(dt>0.05)dt=0.05;
-  if(frozen){tickEngine();return}
+  if(frozen||paused){tickEngine();return}
   if(state==='count'){
     var band=function(t){return t>1?3:t>0.5?2:t>0?1:0};
     var last=band(countT);
@@ -868,13 +900,19 @@ function update(dt){
   for(i=missiles.length-1;i>=0;i--){
     var m=missiles[i], tgt=null;
     for(j=0;j<racers.length;j++)if(racers[j].id===m.tgt)tgt=racers[j];
-    if(!tgt||tgt.finished)tgt=racerAhead({z:m.z,laps:0,id:m.from})||null;
+    if(m.spent)tgt=null;
+    else if(!tgt||tgt.finished)tgt=racerAhead({z:m.z,laps:0,id:m.from})||null;
     if(tgt){
       var want=wrapDiff(tgt.z,m.z);
-      m.z+=m.spd*dt*(want<0?0.35:1);
-      m.x+=(tgt.x-m.x)*Math.min(1,6*dt);
+      /* overshot you without a hit: you dodged it, so it flies on and fizzles */
+      if(tgt===player&&want<-200){m.spent=1;m.tp=false;m.life=Math.min(m.life,0.6);m.z+=m.spd*dt;m.life-=dt;if(m.life<=0)missiles.splice(i,1);continue}
+      m.tp=tgt===player;
+      /* one pass at you: it no longer brakes once ahead to circle back */
+      m.z+=m.spd*dt*(want<0&&!m.tp?0.35:1);
+      /* homing on you is soft enough that steering away dodges it */
+      m.x+=(tgt.x-m.x)*Math.min(1,(m.tp?2.2:6)*dt);
       if(Math.abs(wrapDiff(m.z,tgt.z))<160&&Math.abs(m.x-tgt.x)<0.32)hitMissile(tgt,m);
-    }else m.z+=m.spd*dt;
+    }else{m.z+=m.spd*dt;m.tp=false}
     m.life-=dt;
     if(m.life<=0)missiles.splice(i,1);
   }
@@ -906,24 +944,31 @@ function syncHearts(){
   if(!elHearts||!player)return;
   var i,n=player.lives==null?3:player.lives, html='';
   if(n<0)n=0;if(n>3)n=3;
+  if(n===heartsN)return;
+  heartsN=n;
   for(i=0;i<3;i++)html+='<i class="heart'+(i<n?'':' off')+'" aria-hidden="true"></i>';
   elHearts.innerHTML=html;
   elHearts.setAttribute('aria-label','剩餘生命 '+n);
 }
-function syncHud(){
+function setTxt(el,k,v){if(el&&hudTxt[k]!==v){hudTxt[k]=v;el.textContent=v}}
+function syncHud(force){
   if(!player||hud.hidden)return;
-  elRank.textContent=PLACE[player.place-1]||'—';
-  elLap.textContent=String(Math.min(LAPS,player.laps+1));
-  elSpd.textContent=String(Math.round(player.speed*0.055));
   syncHearts();
+  /* text and dots ~12 times a second, and only when they change */
+  var now=performance.now();
+  if(!force&&now-hudAt<80)return;
+  hudAt=now;
+  setTxt(elRank,'rank',PLACE[player.place-1]||'—');
+  setTxt(elLap,'lap',String(Math.min(LAPS,player.laps+1)));
+  setTxt(elSpd,'spd',String(Math.round(player.speed*0.055)));
   var total=LAPS*trackLen, k;
   for(k in dots){
     if(!dots[k])continue;
     var r=null,i;
     for(i=0;i<racers.length;i++)if(racers[i].id===(k==='you'?'you':k))r=racers[i];
     if(!r)continue;
-    var p=Math.max(0,Math.min(1,progressOf(r)/total));
-    dots[k].style.left=(p*100)+'%';
+    var p=(Math.round(Math.max(0,Math.min(1,progressOf(r)/total))*400)/4)+'%';
+    if(hudTxt['dot'+k]!==p){hudTxt['dot'+k]=p;dots[k].style.left=p}
   }
 }
 
@@ -1299,6 +1344,38 @@ function spriteFade(rel){
   if(rel<820)return (rel-460)/360;
   return 1;
 }
+/* a rival's chili missile locked on you: flashing badge under your kart, on the side it comes from */
+function drawMissileWarn(){
+  if(state!=='racing'||!player)return;
+  var i,m,best=null,bd=1e9,dz;
+  for(i=0;i<missiles.length;i++){
+    m=missiles[i];
+    if(!m.tp||m.life<=0)continue;
+    dz=wrapDiff(player.z,m.z);
+    if(dz>-160&&dz<bd){bd=dz;best=m}
+  }
+  if(!best)return;
+  var sc=CAM_D/CAM_OFF, ins=window.PCGames&&PCGames.insets?PCGames.insets():{b:0};
+  var x=worldSX(best.x,sc), y=CY-sc*(player.y-camY)*CY+bounce+26;
+  var near=bd<1400, a=0.7+0.3*Math.sin(raceT*(near?22:12));
+  if(x<70)x=70;if(x>W-70)x=W-70;
+  if(y>H-122-(ins.b||0))y=H-122-(ins.b||0);
+  ctx.save();
+  ctx.globalAlpha=0.22*a;
+  var g=ctx.createLinearGradient(0,H-140,0,H);
+  g.addColorStop(0,'rgba(255,30,30,0)');g.addColorStop(1,'rgba(255,30,30,1)');
+  ctx.fillStyle=g;ctx.fillRect(0,H-140,W,140);
+  ctx.globalAlpha=a;
+  ctx.font='900 '+(near?17:15)+'px -apple-system,BlinkMacSystemFont,"PingFang TC",sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  var txt='！辣椒飛彈', tw=ctx.measureText(txt).width+22, th=near?30:26;
+  ctx.fillStyle='#e0201c';ctx.strokeStyle='#fff';ctx.lineWidth=2.5;
+  ctx.beginPath();
+  if(ctx.roundRect)ctx.roundRect(x-tw/2,y-th/2,tw,th,th/2);else ctx.rect(x-tw/2,y-th/2,tw,th);
+  ctx.fill();ctx.stroke();
+  ctx.fillStyle='#fff';ctx.fillText(txt,x,y+1);
+  ctx.restore();
+}
 function drawHint(){
   if(!(state==='count'||(state==='racing'&&raceT<2.5)))return;
   var a=state==='count'?0.95:Math.max(0,1-raceT/2.5);
@@ -1351,7 +1428,6 @@ function drawCount(){
 }
 
 function draw(){
-  size();
   /* wipe the backing store every frame (device pixels) so Safari cannot keep last-frame pixels */
   ctx.save();
   ctx.setTransform(1,0,0,1,0,0);
@@ -1368,6 +1444,7 @@ function draw(){
   drawRoad();
   drawWorldSprites();
   ctx.restore();
+  drawMissileWarn();
   drawCount();
   drawHint();
 }
@@ -1379,7 +1456,7 @@ function loop(ts){
   var dt=frameMs/1000;lastTs=ts;
   if(dt>0.05)dt=0.05;
   if(state==='count'||state==='racing'||state==='done')update(dt);
-  if(state!=='menu')draw();
+  if(state!=='menu'&&!paused)draw();
   if(recFrames){
     recFrames.push(frameMs);
     if(recFrames.length>=recNeed){
@@ -1409,14 +1486,16 @@ function showBest(){
 function start(){
   unlockAudio();
   resetRace();
-  frozen=0;
+  frozen=0;paused=0;clearPad();
+  heartsN=-1;hudTxt={};hudAt=0;
+  size();
   state='count';
   ov.hidden=true;
   hud.hidden=false;
   if(controls)controls.hidden=false;
   itemBtn.hidden=false;
   syncItemBtn();
-  syncHud();
+  syncHud(true);
   lastTs=0;
   camY=player.y+CAM_H;
   sfxCount();
@@ -1437,6 +1516,7 @@ function requestStart(){
 }
 function finishRace(reason){
   if(state==='done')return;
+  paused=0;
   state='done';
   stopEngine();
   stopBgm(0.2);
@@ -1474,6 +1554,33 @@ function finishRace(reason){
 }
 function backToIntro(){
   /* used if needed */
+}
+/* app switch / phone turned sideways: freeze the race behind a 繼續 card */
+function showPause(){
+  if(paused||frozen||(state!=='count'&&state!=='racing'))return;
+  paused=1;clearPad();keys={};
+  var recBox=ov.querySelector('.rec');
+  if(recBox)recBox.remove();
+  ovT.textContent='暫停中';
+  ovS.textContent='比賽先停在這裡，準備好再按「繼續」。';
+  go.textContent='繼續';
+  ov.hidden=false;
+  hud.hidden=true;
+  if(controls)controls.hidden=true;
+  setBgmLevel();tickEngine();
+}
+function resumeRace(){
+  if(!paused)return;
+  if(rotWatch&&rotWatch.isLandscape())return;
+  paused=0;
+  ov.hidden=true;
+  hud.hidden=false;
+  if(controls)controls.hidden=false;
+  itemBtn.hidden=false;
+  unlockAudio();
+  lastTs=0;
+  heartsN=-1;hudTxt={};syncHud(true);
+  if(bgmWanted&&!bgm.src)startBgm();else setBgmLevel();
 }
 
 function shotPlay(){
@@ -1541,7 +1648,7 @@ function preloadAssets(){
 }
 
 /* init */
-function onResize(){bgDirty=1;if(state!=='menu')draw()}
+function onResize(){size();bgDirty=1;if(state!=='menu'&&!paused)draw()}
 buildTrack();
 showBest();
 setMuteUI();
@@ -1551,6 +1658,7 @@ preloadAssets();
 try{ensureAudioCtx();ensureNoiseBuf()}catch(e){}
 window.addEventListener('resize',onResize);
 window.addEventListener('orientationchange',function(){setTimeout(onResize,180)});
+if(window.visualViewport)window.visualViewport.addEventListener('resize',onResize);
 d.addEventListener('keydown',function(e){onKey(e,true);syncSteerBtns()});
 d.addEventListener('keyup',function(e){onKey(e,false);syncSteerBtns()});
 bindLock(canvas,'pointerdown',onDown);
@@ -1558,14 +1666,20 @@ bindLock(canvas,'pointermove',onMove);
 d.addEventListener('pointerup',onUp);
 d.addEventListener('pointercancel',onUp);
 bindLock(d,'touchmove',preventPage);
-bindPad(btnL,'l');
-bindPad(btnR,'r');
-go.addEventListener('click',function(){requestStart()});
-itemBtn.addEventListener('click',function(e){e.stopPropagation();useItem(player)});
-itemBtn.addEventListener('pointerdown',function(e){e.stopPropagation();if(e.cancelable)e.preventDefault()});
+bindPad(d.getElementById('pad'));
+go.addEventListener('click',function(){
+  if(paused){resumeRace();return}
+  requestStart();
+});
+/* fire on press: a click never comes while another finger holds a steering button */
+bindLock(itemBtn,'pointerdown',function(e){
+  e.stopPropagation();if(e.cancelable)e.preventDefault();
+  if(!paused)useItem(player);
+});
 muteBtn.addEventListener('click',function(e){e.stopPropagation();unlockAudio();setMuted(!muted)});
 d.addEventListener('pointerdown',function first(){unlockAudio();d.removeEventListener('pointerdown',first,true)},true);
 d.addEventListener('visibilitychange',onVisChange);
+if(window.PCGames&&PCGames.watchPortrait)rotWatch=PCGames.watchPortrait(function(land){if(land)showPause()});
 
 window.PCKart={
   start:start,

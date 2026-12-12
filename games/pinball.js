@@ -61,11 +61,9 @@ function layout(){
   cv.width=W*dpr;cv.height=H*dpr;
   cv.style.width=W+'px';cv.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  var safeT=0,safeB=0;
-  try{
-    var cs=getComputedStyle(d.documentElement);
-    /* reserved in CSS already; keep table clear of HUD/pads */
-  }catch(e){}
+  /* HUD and pads sit inside the notch / home-bar insets (CSS env()); keep the table clear of both */
+  var ins=G.insets?G.insets():{t:0,b:0};
+  var safeT=ins.t||0,safeB=ins.b||0;
   var hudH=54+safeT;
   var padH=Math.max(78,Math.round(H*0.105))+safeB;
   var L=Math.max(8,Math.round(W*0.035));
@@ -200,6 +198,7 @@ function layout(){
       ball.y=Math.min(Math.max(ball.y,top+ball.r),bot+40);
     }
   }
+  buildStatic();
   draw();
 }
 
@@ -334,8 +333,9 @@ function collideFlippers(b,dt){
     }();
     if(hit){
       var tip=0.4+0.6*(hit.t==null?0.7:hit.t);
-      if(Math.abs(f.omega)>4){
-        /* swinging flipper: strong upward pop, more at the tip */
+      if(Math.abs(f.omega)>4&&!f.punched){
+        /* swinging flipper: strong upward pop, more at the tip (once per swing; flippers move every substep) */
+        f.punched=true;
         var punch=Math.min(820,Math.abs(f.omega)*32)*tip;
         b.vy-=punch*0.9;
         b.vx+=(f.side<0?1:-1)*punch*0.32;
@@ -457,6 +457,7 @@ function stepFlippers(dt){
     /* snap if close */
     if(Math.abs(target-f.ang)<0.01)f.ang=target;
     f.omega=dt>0?(f.ang-f.prev)/dt:0;
+    if(f.ang===target)f.punched=false;
   }
 }
 
@@ -545,7 +546,7 @@ function resetState(){
 
 function start(){
   resetState();
-  run=true;over=false;frozen=false;
+  run=true;over=false;frozen=false;paused=false;
   if(how)how.hidden=false;
   if(ovcover)ovcover.hidden=false;
   if(ovlogo)ovlogo.hidden=false;
@@ -566,8 +567,7 @@ function start(){
 function physics(dt){
   if(!T.L)return;
   dt=Math.min(0.033,dt);
-  var n=SUB,h=dt/n,i,j,b,sp;
-  stepFlippers(dt);
+  var n=SUB,h=dt/n,i,j,b,sp,fStep=false;
   if(heldS&&ball&&ball.mode==='lane'&&!over){
     if(power<MIN_POWER)power=MIN_POWER;
     power=Math.min(1,power+dt/0.7);
@@ -592,8 +592,11 @@ function physics(dt){
   for(i=0;i<targets.length;i++)if(targets[i].cd>0)targets[i].cd-=dt;
 
   if(ball&&ball.alive){
+    fStep=true;
     for(j=0;j<n;j++){
       b=ball;
+      /* move flippers every substep so a fast swing can't jump through the ball */
+      stepFlippers(h);
       if(b.mode!=='lane'||Math.abs(b.vy)+Math.abs(b.vx)>8){
         b.vy+=GRAV*h;
       }
@@ -617,9 +620,15 @@ function physics(dt){
         b.mode='play';gateClosed=true;
       }
     }
-    /* drain: center gap between resting flipper tips, or fallen below the table */
-    var inGap=flips.length===2&&ball.x>flips[0].px+8&&ball.x<flips[1].px-8;
-    if(ball.alive&&ball.mode==='play'&&((inGap&&ball.y>flips[0].py+10)||ball.y>T.bot+ball.r+2)&&ball.x<T.laneL-2){
+    /* drain: fully below the gap between the resting flipper tips, or fallen below the table */
+    var inGap=false;
+    if(flips.length===2){
+      var tlx=flips[0].px+Math.cos(flips[0].rest)*flips[0].len;
+      var trx=flips[1].px+Math.cos(flips[1].rest)*flips[1].len;
+      var tipY=flips[0].py+Math.sin(flips[0].rest)*flips[0].len;
+      inGap=ball.x>tlx-2&&ball.x<trx+2&&ball.y>tipY+ball.r;
+    }
+    if(ball.alive&&ball.mode==='play'&&(inGap||ball.y>T.bot+ball.r+2)&&ball.x<T.laneL-2){
       loseBall();
     }else if(ball&&ball.alive&&ball.y>H+40){
       if(ball.mode==='play')loseBall();
@@ -629,7 +638,10 @@ function physics(dt){
     }
     if(ball&&ball.alive&&ball.mode==='play'){
       sp=Math.hypot(ball.vx,ball.vy);
-      if(sp<STILL){
+      /* a ball cradled on a held-up flipper is the player's choice, not a stuck ball */
+      var cradle=(heldL||heldR)&&flips.length===2&&ball.y>T.flipY-T.flipLen-ball.r*2&&
+        ball.x>flips[0].px-T.flipLen*0.6&&ball.x<flips[1].px+T.flipLen*0.6;
+      if(sp<STILL&&!cradle){
         stillT+=dt;
         if(stillT>=2){
           stillT=0;
@@ -651,6 +663,7 @@ function physics(dt){
       }else upperT=0;
     }else{stillT=0;upperT=0}
   }
+  if(!fStep)stepFlippers(dt);
 
   for(i=parts.length-1;i>=0;i--){
     var p=parts[i];
@@ -752,23 +765,29 @@ function drawCurly(s){
   ctx.restore();
 }
 
-function draw(){
-  if(!W)return;
-  var sx=0,sy=0;
-  if(shake>0){
-    sx=(Math.random()-0.5)*6*shake;
-    sy=(Math.random()-0.5)*6*shake;
+/* neon rails */
+function strokeWalls(kind,color,width,blur){
+  ctx.save();
+  ctx.strokeStyle=color;
+  ctx.lineWidth=width;
+  ctx.lineCap='round';
+  ctx.shadowColor=color;
+  ctx.shadowBlur=blur||0;
+  ctx.beginPath();
+  var i,w,ok=false;
+  for(i=0;i<walls.length;i++){
+    w=walls[i];
+    if(kind&&w.kind!==kind)continue;
+    if(w.kind==='gateDoor'&&!gateClosed)continue;
+    if(w.kind==='sling'||w.kind==='slingSide')continue;
+    ctx.moveTo(w.ax,w.ay);ctx.lineTo(w.bx,w.by);
+    ok=true;
   }
-  ctx.setTransform(dpr,0,0,dpr,sx,sy);
-  /* opaque wipe — avoids iPhone Safari ghosting */
-  ctx.fillStyle='#1a0a14';
-  ctx.fillRect(-10,-10,W+20,H+20);
-
-  if(!T.L){
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-    return;
-  }
-
+  ctx.stroke();
+  ctx.restore();
+}
+/* everything on the table that never moves; drawn once per layout into bgCv so shadowBlur isn't paid every frame */
+function drawStatic(){
   /* cabinet */
   var cab=ctx.createLinearGradient(0,T.top,0,T.bot);
   cab.addColorStop(0,'#6b1d2a');
@@ -799,35 +818,57 @@ function draw(){
   ctx.fillStyle='#2a0f16';
   ctx.fillRect(T.laneL-1,T.cy,T.R-T.laneL+8,T.bot-T.cy+10);
 
-  /* neon rails */
-  function strokeWalls(kind,color,width,blur){
-    ctx.save();
-    ctx.strokeStyle=color;
-    ctx.lineWidth=width;
-    ctx.lineCap='round';
-    ctx.shadowColor=color;
-    ctx.shadowBlur=blur||0;
-    ctx.beginPath();
-    var i,w,ok=false;
-    for(i=0;i<walls.length;i++){
-      w=walls[i];
-      if(kind&&w.kind!==kind)continue;
-      if(w.kind==='gateDoor'&&!gateClosed)continue;
-      if(w.kind==='sling'||w.kind==='slingSide')continue;
-      ctx.moveTo(w.ax,w.ay);ctx.lineTo(w.bx,w.by);
-      ok=true;
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
   strokeWalls('arch','#fce404',7,14);
   strokeWalls('arch','#fff6bf',2.5,0);
   strokeWalls('wall','#f0c14a',6,8);
   strokeWalls('laneInner','#f0c14a',6,8);
-  if(gateClosed)strokeWalls('gateDoor','#ff8a3a',6,10);
   strokeWalls('rail','#9ad4ff',6,12);
   strokeWalls('rail','#e8f6ff',2,0);
   strokeWalls('laneFloor','#c47a12',5,0);
+  /* slings */
+  for(var si=0;si<slings.length;si++)drawCurly(slings[si]);
+}
+var bgCv=null,bgOk=false;
+function buildStatic(){
+  bgOk=false;
+  if(!W||!T.L)return;
+  var keep=ctx;
+  try{
+    if(!bgCv)bgCv=d.createElement('canvas');
+    bgCv.width=W*dpr;bgCv.height=H*dpr;
+    var c=bgCv.getContext('2d');
+    if(c){
+      ctx=c;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.clearRect(0,0,W,H);
+      drawStatic();
+      bgOk=true;
+    }
+  }catch(e){bgOk=false}
+  ctx=keep;
+}
+
+function draw(){
+  if(!W)return;
+  var sx=0,sy=0;
+  if(shake>0){
+    sx=(Math.random()-0.5)*6*shake;
+    sy=(Math.random()-0.5)*6*shake;
+  }
+  ctx.setTransform(dpr,0,0,dpr,sx,sy);
+  /* opaque wipe — avoids iPhone Safari ghosting */
+  ctx.fillStyle='#1a0a14';
+  ctx.fillRect(-10,-10,W+20,H+20);
+
+  if(!T.L){
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    return;
+  }
+
+  /* static table (cabinet, felt, rails, slings) comes from a cache built in layout() */
+  if(bgCv&&bgOk)ctx.drawImage(bgCv,0,0,W,H);
+  else drawStatic();
+  if(gateClosed)strokeWalls('gateDoor','#ff8a3a',6,10);
 
   /* arch lights */
   var li,lg,on;
@@ -887,8 +928,6 @@ function draw(){
     ctx.restore();
   }
 
-  /* slings */
-  for(i=0;i<slings.length;i++)drawCurly(slings[i]);
 
   /* bumpers */
   var p,scale,im;
@@ -1039,8 +1078,8 @@ function kindFromPoint(x,y,target){
     if(target.closest('a,button.hud-mute,.hud-mute,.runback,.overlay'))return null;
   }
   if(!T.L)return x<W/2?'L':'R';
-  /* plunger / launch lane */
-  if(x>=T.laneL-6&&y>=T.cy)return 'S';
+  /* plunger / launch lane: only while a ball waits there, so the right flipper still works near the edge */
+  if(x>=T.laneL-6&&y>=T.cy&&ball&&ball.alive&&ball.mode==='lane')return 'S';
   var mid=(T.L+T.laneL)/2;
   return x<mid?'L':'R';
 }
@@ -1131,15 +1170,34 @@ d.addEventListener('keyup',function(e){
   else if(e.code==='Space'){keys.s=0;syncHeld();tryLaunch()}
 });
 
-go.addEventListener('click',function(){start()});
+var paused=false;
+go.addEventListener('click',function(){
+  if(paused&&!over){
+    paused=false;
+    ov.hidden=true;
+    if(elHud)elHud.hidden=false;
+    if(pads)pads.hidden=false;
+    heldL=heldR=heldS=0;pointers={};keys={l:0,r:0,s:0};power=0;
+    run=true;
+    if(G.audio){G.audio.unlock();G.audio.resumeBgm()}
+    last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+    return;
+  }
+  paused=false;
+  start();
+});
+G.saveOnLeave(function(){
+  if(score>best){best=score;G.setBest(KEY,best);if(elBest)elBest.textContent=best}
+});
 if(G.audio)G.audio.configure({key:'pcGamePinballMuted',button:d.getElementById('muteBtn')});
 d.addEventListener('visibilitychange',function(){
   if(d.hidden&&run&&!over){
-    run=false;cancelAnimationFrame(raf);
+    run=false;paused=true;cancelAnimationFrame(raf);
+    heldL=heldR=heldS=0;pointers={};keys={l:0,r:0,s:0};power=0;
     if(G.audio)G.audio.pauseBgm();
     ovT.textContent='暫停中';
-    ovS.textContent='回到頁面後再開始';
-    go.textContent='重新開始';
+    ovS.textContent='球還在原位，按繼續玩接著打';
+    go.textContent='繼續玩';
     if(how)how.hidden=false;
     if(ovcover)ovcover.hidden=false;
     if(toLobby)toLobby.hidden=true;

@@ -108,7 +108,7 @@ var audio=(function(){
       bgmGain.gain.value=0.2;
       bgmGain.connect(master);
     }
-    if(ctx.state==='suspended')ctx.resume();
+    if(ctx.state!=='running'&&ctx.state!=='closed')ctx.resume();
     unlocked=true;
     return {ctx:ctx,master:master,sfx:sfxGain,bgm:bgmGain};
   }
@@ -159,13 +159,17 @@ var audio=(function(){
     g.connect(bus||sfxGain);
     o.start(t);o.stop(t+dur+0.08);
   }
+  var noiseBuf=null;
   function noiseBurst(t,dur,peak,bus,filt){
     if(!ctx||!sfxGain)return;
-    var n=Math.max(1,Math.floor(ctx.sampleRate*Math.max(dur,0.04)));
-    var b=ctx.createBuffer(1,n,ctx.sampleRate);
-    var d=b.getChannelData(0);
-    for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,0.45);
-    var src=ctx.createBufferSource();src.buffer=b;
+    /* one shared 1 s noise buffer, reused for every hat, snare and pop */
+    if(!noiseBuf||noiseBuf.sampleRate!==ctx.sampleRate){
+      var n=ctx.sampleRate;
+      noiseBuf=ctx.createBuffer(1,n,ctx.sampleRate);
+      var d=noiseBuf.getChannelData(0);
+      for(var i=0;i<n;i++)d[i]=Math.random()*2-1;
+    }
+    var src=ctx.createBufferSource();src.buffer=noiseBuf;
     var g=ctx.createGain();
     env(g,t,peak,0.004,dur*0.25,dur*0.7);
     if(filt){
@@ -176,7 +180,7 @@ var audio=(function(){
       src.connect(f);f.connect(g);
     }else src.connect(g);
     g.connect(bus||sfxGain);
-    src.start(t);src.stop(t+dur+0.05);
+    src.start(t,Math.random()*0.5);src.stop(t+dur+0.05);
   }
   function kick(t,bus,peak){
     oscTone('sine',120,42,t,0.16,peak||0.22,bus,{type:'lowpass',freq:300});
@@ -536,7 +540,7 @@ var audio=(function(){
     if(document.hidden){
       pauseBgm();
       if(ctx.state==='running')ctx.suspend();
-    }else if(ctx.state==='suspended'&&unlocked){
+    }else if(ctx.state!=='running'&&ctx.state!=='closed'&&unlocked){
       ctx.resume();
     }
   });
@@ -568,5 +572,60 @@ var audio=(function(){
   return api;
 })();
 
-w.PCGames={asset:asset,pickHtml:pickHtml,getBest:getBest,setBest:setBest,loadImg:loadImg,guardZoom:guardZoom,audio:audio};
+/* Screen insets (notch, home bar) in CSS px. Read through a hidden probe so canvas games can use them. */
+var insetProbe=null,insetCache=null;
+function insets(){
+  if(insetCache)return insetCache;
+  if(!document.body)return {t:0,r:0,b:0,l:0};
+  if(!insetProbe){
+    insetProbe=document.createElement('div');
+    insetProbe.setAttribute('aria-hidden','true');
+    insetProbe.style.cssText='position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+    document.body.appendChild(insetProbe);
+  }
+  var cs=getComputedStyle(insetProbe);
+  insetCache={t:parseFloat(cs.paddingTop)||0,r:parseFloat(cs.paddingRight)||0,b:parseFloat(cs.paddingBottom)||0,l:parseFloat(cs.paddingLeft)||0};
+  return insetCache;
+}
+function clearInsets(){insetCache=null}
+w.addEventListener('resize',clearInsets);
+w.addEventListener('orientationchange',clearInsets);
+
+/* Save a best score when the player leaves mid-game (app switch, tab close, 選單 link). */
+function saveOnLeave(fn){
+  function go(){try{fn()}catch(e){}}
+  document.addEventListener('visibilitychange',function(){if(document.hidden)go()});
+  w.addEventListener('pagehide',go);
+}
+
+/* For games laid out for portrait: show a "turn back" cover in landscape and tell the game. */
+var rotEl=null;
+function watchPortrait(cb){
+  function isLand(){
+    var vw=w.visualViewport?w.visualViewport.width:w.innerWidth;
+    var vh=w.visualViewport?w.visualViewport.height:w.innerHeight;
+    return vw>vh*1.15&&vh<560;
+  }
+  var was=null;
+  function check(){
+    var l=isLand();
+    if(l===was)return;
+    was=l;
+    if(!rotEl){
+      rotEl=document.createElement('div');
+      rotEl.className='rotate-cover';
+      rotEl.innerHTML='<div class="rot-ico" aria-hidden="true">📱</div><p>請把手機轉回直向再玩</p><p class="rot-s">遊戲已先暫停</p>';
+      document.body.appendChild(rotEl);
+    }
+    rotEl.hidden=!l;
+    if(cb)cb(l);
+  }
+  w.addEventListener('resize',check);
+  w.addEventListener('orientationchange',function(){setTimeout(check,120)});
+  if(w.visualViewport)w.visualViewport.addEventListener('resize',check);
+  check();
+  return {isLandscape:function(){return !!was}};
+}
+
+w.PCGames={asset:asset,pickHtml:pickHtml,getBest:getBest,setBest:setBest,loadImg:loadImg,guardZoom:guardZoom,audio:audio,insets:insets,saveOnLeave:saveOnLeave,watchPortrait:watchPortrait};
 })(window);
