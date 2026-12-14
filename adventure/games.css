@@ -917,3 +917,5 @@ body.play.advpage .qbtn-weap{bottom:18px}
 .sp-flash{bottom:14px}
 }
 body.play.advpage .spanel{padding-left:10px;padding-right:10px}
+body.play.advpage .overlay [hidden]{display:none!important}
+body.play.advpage .how{flex:0 1 auto}
