@@ -883,3 +883,26 @@ body.play.shoppage .overlay .fsnote[hidden]{display:none}
 body.play.shoppage .overlay .fstip{overflow-y:auto;justify-content:safe center}
 body.play.shoppage .overlay .fstip p{text-align:left}
 body.play.shoppage .overlay .fstip p:first-child{text-align:center}
+
+/* shop-tycoon: keep the stage's shape on very long phones (iPhone home-screen app).
+   The stage never gets wider than 1.85x its height; the rest is a plain green edge,
+   which also keeps the clock bar and the home bar off the counter. */
+html.shoppage,body.play.shoppage{background:#0a3d1e}
+body.play.shoppage .stagewrap{inset:0;margin:auto;width:min(100%,calc(100dvh * 1.85));height:100%}
+@media (orientation: portrait){
+body.play.shoppage .stagewrap{
+  --avail:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+  --sw:min(var(--avail),calc(100dvw * 1.85));
+  width:var(--sw);height:100dvw;margin:0;inset:auto;left:0;
+  top:calc(env(safe-area-inset-top,0px) + (var(--avail) - var(--sw)) / 2);
+}
+/* the stage is turned sideways here, so the phone's top/bottom insets are not the stage's top */
+.shop-tophud{padding-top:3px}
+.shop-stage .hud-mute{top:3px}
+.shop-stage .custs{top:52px}
+body.play.shoppage .overlay{padding-top:8px;padding-bottom:8px}
+body.play.shoppage .overlay .fsbtn{top:8px}
+.spanel{padding-top:6px;padding-bottom:6px}
+.sp-flash{bottom:14px}
+.shop-stage .trash-eq{bottom:2px}
+}
