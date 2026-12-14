@@ -878,3 +878,8 @@ body.play.shoppage .overlay .fstip[hidden]{display:none}
 body.play.shoppage .overlay .fstip p{margin:0;max-width:460px;font-size:14px;line-height:1.5}
 body.play.shoppage .overlay .fstip b{color:#fce404;font-size:16px}
 body.play.shoppage .overlay .fstip .fstip-s{font-size:12px;color:#cfe8d6}
+body.play.shoppage .overlay .fsnote{margin:0;font-size:12px;font-weight:800;color:#fce404}
+body.play.shoppage .overlay .fsnote[hidden]{display:none}
+body.play.shoppage .overlay .fstip{overflow-y:auto;justify-content:safe center}
+body.play.shoppage .overlay .fstip p{text-align:left}
+body.play.shoppage .overlay .fstip p:first-child{text-align:center}
