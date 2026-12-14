@@ -14,6 +14,6 @@
 <script>
 function f(){return document.getElementById('fr').contentWindow}
 function sz(w,h){var e=document.getElementById('fr');e.width=w;e.height=h}
-function xp(){var w=f();var s=JSON.parse(w.localStorage.getItem('pcShopSave'));s.xp+=60;w.localStorage.setItem('pcShopSave',JSON.stringify(s));w.location.reload()}
+function xp(){var fr=document.querySelector('iframe');var src=fr.src;fr.src='about:blank';setTimeout(function(){var s=JSON.parse(localStorage.getItem('pcShopSave'));s.xp+=60;localStorage.setItem('pcShopSave',JSON.stringify(s));fr.src=src;},300)}
 setInterval(function(){try{document.getElementById('o').textContent=f().localStorage.getItem('pcShopSave')}catch(e){}},1000);
 </script></body></html>
