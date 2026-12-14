@@ -13,7 +13,7 @@
 <meta name="description" content="經營一間 Potato Corner 小店：下鍋、調味、做飲料，在客人離開前把餐點送對。請橫放手機遊玩。非官方小遊戲。">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="games.css?v=40">
+<link rel="stylesheet" href="games.css?v=41">
 </head>
 <body class="play shoppage">
 <div class="stagewrap" id="wrap">
@@ -23,6 +23,7 @@
       
       <div class="hud-coin">金幣 <b id="money">$0</b></div>
       <div class="hud-lv" id="lvBadge" aria-label="店舖等級">Lv<b>1</b><i></i></div>
+      <div class="hud-combo" id="comboBadge" hidden></div>
     </div>
     <div class="hud-right">
       <button class="hud-item" id="candyBtn" type="button" hidden>糖果 <b>0</b></button>
@@ -36,6 +37,7 @@
   </div>
   <button class="hud-mute" id="muteBtn" type="button" aria-pressed="false" aria-label="音效" title="音效">聲音</button>
   <div class="plaza" aria-hidden="true"></div>
+  <div class="event-banner" id="eventBanner" hidden></div>
   <div class="custs" id="custs"></div>
   <div class="counter" id="counter">
     <div class="counter-deck">
@@ -73,6 +75,8 @@
 <div class="sp-tabs" id="spTabs">
 <button type="button" data-tab="up" class="on">升級</button>
 <button type="button" data-tab="items">道具</button>
+<button type="button" data-tab="br">分店</button>
+<button type="button" data-tab="miss">任務</button>
 <button type="button" data-tab="rec">紀錄</button>
 <button type="button" data-tab="how">玩法</button>
 </div>
@@ -83,7 +87,7 @@
 </div>
 </div>
 <script src="games.js?v=8"></script>
-<script src="shop.js?v=20261214"></script>
+<script src="shop.js?v=20261215"></script>
 <script src="fs.js?v=2"></script>
 </body>
 </html>

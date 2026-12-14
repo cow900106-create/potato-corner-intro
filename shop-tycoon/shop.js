@@ -10,6 +10,7 @@ var elMoney=d.getElementById('money'),elLost=d.getElementById('lost'),elHearts=d
 var elCusts=d.getElementById('custs');
 var elRaws=d.getElementById('raws'),elFryers=d.getElementById('fryers'),elFlavs=d.getElementById('flavs');
 var elTrays=d.getElementById('trays'),elDrinks=d.getElementById('drinks');
+var elCombo=d.getElementById('comboBadge'),elEvent=d.getElementById('eventBanner'),elStage=d.getElementById('stage');
 var trashBtn=d.getElementById('trashBtn'),pauseBtn=d.getElementById('pauseBtn'),muteBtn=d.getElementById('muteBtn'),again=d.getElementById('again');
 var KEY='pcTycoonBest';
 var SEATS=4,CUST_MARGIN=8,TRAYS=6;
@@ -18,7 +19,7 @@ var SEATS=4,CUST_MARGIN=8,TRAYS=6;
    One JSON blob in localStorage. "v" is the format version; load() upgrades
    older blobs step by step and keeps fields it does not know, so a save from a
    newer build is never wiped by an older one. */
-var SAVE_KEY='pcTycoonSave',SAVE_V=1;
+var SAVE_KEY='pcTycoonSave',SAVE_V=2;
 var UPG=[
   {id:'fry',name:'快炸油鍋',desc:'炸熟時間縮短 15%',max:3,cost:[400,1000,2200],need:[1,2,4]},
   {id:'burn',name:'控溫器',desc:'炸好後多 1.6 秒才會焦',max:3,cost:[300,800,1800],need:[1,2,3]},
@@ -33,15 +34,36 @@ var ITEMS=[
   {id:'candy',name:'安撫糖果',desc:'營業中點一下，所有等待的客人耐心回滿',cost:300,max:9,hud:'糖果'},
   {id:'bell',name:'快炸鈴',desc:'營業中點一下，油鍋裡正在炸的全部馬上炸好',cost:200,max:9,hud:'快炸'}
 ];
+/* branches: each one changes the scene, how busy it gets and how much a dish sells for */
+var BRANCHES=[
+  {id:'main',name:'本店',desc:'廣場上的第一家店',cost:0,need:1,pay:1,spawn:1,pat:1,vip:1},
+  {id:'night',name:'夜市店',desc:'燈籠下的夜市，客人多 20%，每份多賣 25%',cost:6000,need:5,pay:1.25,spawn:0.82,pat:0.95,vip:1},
+  {id:'mall',name:'百貨店',desc:'明亮的百貨美食街，客人多 35%，每份多賣 55%，VIP 常來',cost:18000,need:8,pay:1.55,spawn:0.72,pat:0.9,vip:2}
+];
+function brById(id){for(var i=0;i<BRANCHES.length;i++)if(BRANCHES[i].id===id)return BRANCHES[i];return BRANCHES[0]}
+/* daily missions: 3 picked by the date, progress kept for the whole day */
+var MISSIONS=[
+  {id:'serve',key:'served',goal:[20,30,45],txt:'累計服務 {n} 桌'},
+  {id:'earn',key:'earned',goal:[2500,4500,8000],txt:'累計賺到 ${n}',money:1},
+  {id:'combo',key:'combo',goal:[5,8,12],txt:'連擊達到 x{n}',max:1},
+  {id:'vip',key:'vip',goal:[2,3,5],txt:'招待 {n} 位 VIP',need:2},
+  {id:'rush',key:'rush',goal:[6,10,15],txt:'尖峰時段送出 {n} 桌'},
+  {id:'set',key:'set',goal:[4,7,10],txt:'送出 {n} 份套餐（炸物加飲料）'},
+  {id:'kid',key:'kid',goal:[2,4,6],txt:'招待 {n} 位小朋友'},
+  {id:'shift',key:'shift',goal:[12,18,25],txt:'一次營業服務 {n} 桌',max:1}
+];
+var MISSION_PAY=[400,700,1000];
 function freshSave(){
-  return {v:SAVE_V,wallet:0,xp:0,up:{},items:{},
-    stats:{runs:0,served:0,earned:0,best:0,bestServed:0,lost:0,playSec:0},created:Date.now()};
+  return {v:SAVE_V,wallet:0,xp:0,up:{},items:{},daily:null,br:{own:['main'],cur:'main'},
+    stats:{runs:0,served:0,earned:0,best:0,bestServed:0,lost:0,playSec:0,bestCombo:0,vip:0,missions:0},created:Date.now()};
 }
 function num(x){x=Math.floor(+x);return isFinite(x)&&x>0?x:0}
 function migrate(o){
   /* v0 = no blob yet: only the old best score key existed */
   if(!o.v||o.v<1){o.v=1}
-  /* future: if(o.v<2){...;o.v=2} */
+  /* v2 adds daily missions, branches and combo/VIP stats; defaults fill in below */
+  if(o.v<2){o.v=2}
+  /* future: if(o.v<3){...;o.v=3} */
   return o;
 }
 function loadSave(){
@@ -63,10 +85,60 @@ function loadSave(){
   var st=o.stats&&typeof o.stats==='object'?o.stats:{};
   for(var s in f.stats)st[s]=num(st[s]);
   o.stats=st;
+  var br=o.br&&typeof o.br==='object'?o.br:{};
+  var own=Array.isArray(br.own)?br.own.filter(function(id,i,a){return BRANCHES.some(function(b){return b.id===id})&&a.indexOf(id)===i}):[];
+  if(own.indexOf('main')<0)own.unshift('main');
+  br.own=own;if(own.indexOf(br.cur)<0)br.cur='main';
+  o.br=br;
+  o.daily=cleanDaily(o.daily);
   o.stats.best=Math.max(o.stats.best,G.getBest(KEY));
   if(o.v<SAVE_V)o.v=SAVE_V;
   return o;
 }
+function cleanDaily(x){
+  if(!x||typeof x!=='object'||typeof x.day!=='string'||!Array.isArray(x.list))return null;
+  var list=x.list.filter(function(m){return m&&MISSIONS.some(function(k){return k.id===m.id})}).slice(0,3).map(function(m){
+    return {id:m.id,n:num(m.n)||1,r:num(m.r),p:num(m.p),done:m.done?1:0};
+  });
+  return list.length?{day:x.day,list:list}:null;
+}
+function pad2(n){return (n<10?'0':'')+n}
+function today(){var t=new Date();return t.getFullYear()+'-'+pad2(t.getMonth()+1)+'-'+pad2(t.getDate())}
+function seeded(str){
+  var h=2166136261;for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}
+  return function(){h=Math.imul(h^(h>>>15),h|1);h^=h+Math.imul(h^(h>>>7),h|61);return ((h^(h>>>14))>>>0)/4294967296};
+}
+function ensureDaily(){
+  var day=today();
+  if(save.daily&&save.daily.day===day)return false;
+  var rnd=seeded('pc-'+day),lv=lvInfo(save.xp).lv,tier=lv<3?0:(lv<6?1:2);
+  var pool=MISSIONS.filter(function(m){return !m.need||lv>=m.need}),list=[];
+  while(list.length<3&&pool.length){
+    var m=pool.splice(Math.floor(rnd()*pool.length),1)[0];
+    list.push({id:m.id,n:m.goal[tier],r:MISSION_PAY[tier],p:0,done:0});
+  }
+  save.daily={day:day,list:list};
+  writeSave();
+  return true;
+}
+function missionDef(id){for(var i=0;i<MISSIONS.length;i++)if(MISSIONS[i].id===id)return MISSIONS[i];return null}
+function missionText(m){var k=missionDef(m.id);return k?k.txt.replace('{n}',m.n.toLocaleString('zh-TW')):''}
+function missionsDone(){return save.daily?save.daily.list.filter(function(m){return m.done}).length:0}
+/* report progress for one kind of goal; finishing pays straight into the wallet */
+function missionAdd(key,amount){
+  if(!save.daily)return;
+  if(save.daily.day!==today()){if(!run)ensureDaily();return}
+  save.daily.list.forEach(function(m){
+    var k=missionDef(m.id);if(!k||k.key!==key||m.done)return;
+    m.p=k.max?Math.max(m.p,amount):m.p+amount;
+    if(m.p>=m.n){
+      m.p=m.n;m.done=1;save.wallet+=m.r;save.stats.missions++;if(run)runMissions++;
+      missionToast='任務完成！'+missionText(m)+' +$'+m.r;
+    }
+  });
+  saveSoon();
+}
+var missionToast='';
 var save=loadSave();
 var saveT=0;
 function writeSave(){
@@ -97,6 +169,7 @@ function U(){
 }
 var up=U();
 var best=save.stats.best;
+function curBr(){return brById(save.br.cur)}
 var IMG='img/shop/';
 var FOOD={
   fries:{name:'薯條',price:80,img:IMG+'fries.webp',bin:IMG+'bin-fries.webp'},
@@ -129,6 +202,10 @@ function preload(){
 }
 var run=false,paused=false,newBest=false,money=0,lost=0,pendingOver=0,fryers=[],trays=[],drinks=[],sel=null;
 var heat=0,runServed=0,runXp=0,runLvUps=[],runSec=0;
+/* combo: serve tables back to back; rush: busy waves; hype: after an influencer is happy */
+var COMBO_WIN=10,RUSH_LEN=20,RUSH_FIRST=45,RUSH_GAP=55,HYPE_LEN=20;
+var combo=0,comboT=0,runBestCombo=0,rushT=0,rushNext=RUSH_FIRST,runRush=0,hypeT=0,runVip=0,runMissions=0;
+function comboMul(){return 1+0.1*Math.min(10,Math.max(0,combo-1))}
 var custs=[],spawnT=0,uid=1,last=0,raf=0,toastT=0,toastMsg='',dirty=true,coins=[];
 function mark(){dirty=true}
 function L(){
@@ -136,8 +213,8 @@ function L(){
   var t=1-Math.exp(-Math.max(0,heat)/700);
   return {
     fryers:up.fryers,
-    spawn:7.0-t*3.3,
-    patience:Math.max(28,40-t*12)*up.patMul,
+    spawn:(7.0-t*3.3)*curBr().spawn*(rushT>0?0.6:1)*(hypeT>0?0.75:1),
+    patience:Math.max(28,40-t*12)*up.patMul*curBr().pat,
     cook:3.2*up.cookMul,
     burn:8.2+up.burnAdd,
     combo:0.18+t*0.5,
@@ -437,10 +514,12 @@ function moodOf(c){
   return 'idle';
 }
 
-function makeOrder(comboChance){
+function makeOrder(comboChance,kind){
   function oneFood(){return {type:FOODS[Math.random()*FOODS.length|0],flavor:FLAVS[Math.random()*FLAVS.length|0],done:0}}
   function oneDrink(){return {type:'drink',drink:DRINK_IDS[Math.random()*DRINK_IDS.length|0],flavor:null,done:0}}
+  if(kind==='kid')return Math.random()<.4?[oneDrink(),oneDrink()]:[oneDrink()];
   var r=Math.random();
+  if(kind==='vip'&&r<.6)return [oneFood(),oneFood(),oneDrink()].slice(0,Math.random()<.5?2:3);
   if(r<comboChance)return [oneFood(),oneDrink()];
   return Math.random()<.22?[oneDrink()]:[oneFood()];
 }
@@ -587,14 +666,35 @@ function serveTo(c, it, idx){
   if(leftover.length===0){
     var base=0;
     c.order.forEach(function(o){base+=FOOD[o.type].price});
-    var price=Math.round(base*up.priceMul);
-    var tip=Math.round(price*0.28*up.tipMul*(c.patience/c.maxP));
+    combo=comboT>0?combo+1:1;comboT=COMBO_WIN;
+    if(combo>runBestCombo)runBestCombo=combo;
+    if(combo>save.stats.bestCombo)save.stats.bestCombo=combo;
+    var mood=c.patience/c.maxP;
+    var mul=comboMul()*(rushT>0?1.5:1)*(hypeT>0?1.2:1)*curBr().pay*(c.kind==='vip'?2:1);
+    var price=Math.round(base*up.priceMul*mul);
+    var tip=Math.round(price*0.28*up.tipMul*mood);
     heat+=base;
     addMoney(price+tip);
-    gainXp(c.order.length);
-    runServed++;save.stats.served++;saveSoon();
+    gainXp(c.order.length+(c.kind==='vip'?1:0));
+    runServed++;save.stats.served++;
+    var hasFood=c.order.some(function(o){return o.type!=='drink'}),hasDrink=c.order.some(function(o){return o.type==='drink'});
+    missionAdd('served',1);missionAdd('earned',price+tip);missionAdd('combo',combo);missionAdd('shift',runServed);
+    if(hasFood&&hasDrink)missionAdd('set',1);
+    if(rushT>0)missionAdd('rush',1);
+    if(c.kind==='vip'){runVip++;save.stats.vip++;missionAdd('vip',1)}
+    if(c.kind==='kid')missionAdd('kid',1);
+    saveSoon();
     sfxCoins();
-    toast('+$'+(price+tip)+(tip?(' 含小費 $'+tip):''));
+    var msg='+$'+(price+tip)+(tip?(' 含小費 $'+tip):'');
+    if(combo>=3)msg='連擊 x'+combo+'！'+msg;
+    if(c.kind==='vip')msg='VIP 付兩倍 '+msg;
+    if(c.kind==='star'){
+      if(mood>=0.35){hypeT=HYPE_LEN;spawnT=Math.min(spawnT,0.6);syncEvent();msg='網紅打卡！客人變多，多賺 20%'}
+      else msg='網紅覺得等太久，沒有打卡 '+msg;
+    }
+    toast(msg);
+    if(missionToast){toast(missionToast);missionToast='';sfxReady()}
+    syncCombo();
     spawnCoins(c.slot);
     c.leave='ok';c.leaveT=0.7;
   }
@@ -718,14 +818,23 @@ function spawnCust(instant){
   var slot=0;for(;slot<SEATS;slot++)if(!used[slot])break;
   var usedSkin={};custs.forEach(function(c){usedSkin[c.skin]=1});
   var skin=SKINS.filter(function(s){return !usedSkin[s]})[0]||SKINS[Math.random()*SKINS.length|0];
-  var cfg=L();
+  var cfg=L(),kind=pickKind(),pat=cfg.patience*(kind==='vip'?0.6:(kind==='kid'?1.25:(kind==='star'?0.85:1)));
   custs.push({
-    slot:slot,order:makeOrder(cfg.combo),patience:cfg.patience,maxP:cfg.patience,
+    slot:slot,kind:kind,order:makeOrder(cfg.combo,kind),patience:pat,maxP:pat,
     skin:skin,leave:null,leaveT:0,enter:0,fromDoor:!instant,arrive:instant?0:0.7
   });
   mark();
 }
 
+function pickKind(){
+  if(runServed<2)return null;
+  var r=Math.random(),br=curBr();
+  var vip=heat>250?0.08*br.vip:0,kid=0.1,star=(heat>500&&hypeT<=0&&!custs.some(function(c){return c.kind==='star'}))?0.04:0;
+  if(r<vip)return 'vip';r-=vip;
+  if(r<kid)return 'kid';r-=kid;
+  if(r<star)return 'star';
+  return null;
+}
 function seatLeft(slot){return CUST_MARGIN+(slot+0.5)*((100-2*CUST_MARGIN)/SEATS)}
 
 function update(dt){
@@ -767,11 +876,20 @@ function update(dt){
     c.patience-=dt;
     if(c.patience<=0){
       c.leave='gone';c.leaveT=0.55;lost=Math.min(maxLives(),lost+1);syncLives();save.stats.lost++;saveSoon();
-      sfxLeave();toast('客人走了');mark();
+      sfxLeave();toast(combo>=3?'客人走了，連擊中斷':'客人走了');combo=0;comboT=0;syncCombo();mark();
       if(lost>=maxLives())pendingOver=0.45;
     }
   });
   var n=custs.length;custs=custs.filter(function(c){return !(c.leave&&c.leaveT<=0)});if(custs.length!==n)mark();
+
+  if(comboT>0){comboT-=dt;if(comboT<=0){comboT=0;if(combo>=3)toast('連擊結束');combo=0;syncCombo()}}
+  if(hypeT>0){hypeT-=dt;if(hypeT<=0){hypeT=0;syncEvent()}}
+  if(rushT>0){
+    rushT-=dt;
+    if(rushT<=0){rushT=0;rushNext=runSec+RUSH_GAP;toast('尖峰時段結束，辛苦了');syncEvent()}
+  }else if(runSec>=rushNext&&pendingOver<=0){
+    rushT=RUSH_LEN;runRush++;spawnT=Math.min(spawnT,0.6);toast('尖峰時段！客人變多，賺 1.5 倍');sfxReady();syncEvent();
+  }
 
   spawnT-=dt;
   if(spawnT<=0){spawnCust(false);spawnT=cfg.spawn;mark()}
@@ -790,11 +908,11 @@ function render(){
   for(var s=0;s<SEATS;s++){
     var c=null;custs.forEach(function(x){if(x.slot===s)c=x});
     if(!c)continue;
-    var leaving=c.leave==='gone'?' leaving':(c.leave==='ok'?' happy-leave':'');
+    var leaving=(c.leave==='gone'?' leaving':(c.leave==='ok'?' happy-leave':''))+(c.kind?' kind-'+c.kind:'');
     var entering=c.fromDoor?' entering':'';
     html+='<button class="cust'+leaving+entering+'" data-slot="'+s+'" type="button" style="left:'+seatLeft(s)+'%">';
     if(c.arrive<=0 && !c.fromDoor){
-      html+='<div class="bubble">';
+      html+='<div class="bubble">'+(c.kind?'<span class="ctag">'+({vip:'VIP',kid:'小朋友',star:'網紅'}[c.kind])+'</span>':'');
       c.order.forEach(function(o){
         if(o.type==='drink'){
           var dk=drinkOf(o);
@@ -994,8 +1112,26 @@ function paint(){
     var fill=d.querySelector('.drink-eq[data-i="'+i+'"] .drink-fill');
     if(fill)fill.style.height=((m.t<0?0:Math.min(1,m.t/cfgP.drink))*22)+'px';
   });
+  if(elCombo&&combo>0){var cb=elCombo.querySelector('i');if(cb)cb.style.width=Math.round(comboT/COMBO_WIN*100)+'%'}
+  if(elEvent&&!elEvent.hidden){var eb=elEvent.querySelector('b');var sec=String(Math.ceil(Math.max(rushT,hypeT)));if(eb&&eb.textContent!==sec)eb.textContent=sec}
   var tip=d.getElementById('toast');
   if(tip)syncToast(tip);
+}
+function syncCombo(){
+  if(!elCombo)return;
+  elCombo.hidden=combo<2;
+  if(combo>=2)elCombo.innerHTML='連擊 <b>x'+combo+'</b><small>×'+comboMul().toFixed(1)+'</small><i></i>';
+}
+function syncEvent(){
+  if(elStage){elStage.classList.toggle('rush',rushT>0);elStage.classList.toggle('hype',hypeT>0&&rushT<=0)}
+  if(!elEvent)return;
+  var on=rushT>0||hypeT>0;
+  elEvent.hidden=!on;
+  if(on)elEvent.innerHTML=(rushT>0?'尖峰時段 ×1.5':'網紅效應 客人變多 ×1.2')+' <b>'+Math.ceil(Math.max(rushT,hypeT))+'</b> 秒';
+}
+function syncBranch(){
+  if(!elStage)return;
+  BRANCHES.forEach(function(b){elStage.classList.toggle('br-'+b.id,b.id===save.br.cur)});
 }
 
 function loop(ts){
@@ -1011,6 +1147,7 @@ function loop(ts){
 function showHud(on){
   if(pauseBtn)pauseBtn.hidden=!on;
   if(hud)hud.hidden=!on;
+  if(!on){if(elCombo)elCombo.hidden=true;if(elEvent)elEvent.hidden=true}else{syncCombo();syncEvent()}
   if(on)d.body.classList.add('playing');
   else d.body.classList.remove('playing');
 }
@@ -1031,7 +1168,8 @@ function fmt(n){return '$'+Math.round(n).toLocaleString('zh-TW')}
 function profileHtml(){
   var li=lvInfo(save.xp);
   return '<div class="pf-lv">店舖 <b>Lv'+li.lv+'</b><span class="pf-bar"><i style="width:'+Math.round(li.into/li.need*100)+'%"></i></span><small>'+li.into+'/'+li.need+'</small></div>'
-    +'<div class="pf-row"><span>存款 <b>'+fmt(save.wallet)+'</b></span><span>最高 <b>'+fmt(save.stats.best)+'</b></span></div>';
+    +'<div class="pf-row"><span>存款 <b>'+fmt(save.wallet)+'</b></span><span>最高 <b>'+fmt(save.stats.best)+'</b></span></div>'
+    +'<div class="pf-row pf-links"><button type="button" data-open="miss">今日任務 <b>'+missionsDone()+'/'+(save.daily?save.daily.list.length:3)+'</b></button><button type="button" data-open="br">分店 <b>'+curBr().name+'</b></button></div>';
 }
 function showProfile(on){
   if(!elProfile)return;
@@ -1049,6 +1187,7 @@ function syncShopBtn(){
   shopOpen.innerHTML='商店'+(n?'<span class="dot">'+n+'</span>':'');
 }
 function homeScreen(){
+  ensureDaily();syncBranch();
   ov.classList.add('shopstart');
   ovT.textContent='薯條小店長';
   ovS.textContent='不限時間，一直營業。客人耐心用完走掉算 1 次，滿 '+maxLives()+' 次就打烊。請橫放手機遊玩。';
@@ -1089,11 +1228,14 @@ function start(){
   closePanel();
   up=U();
   money=0;lost=0;heat=0;runServed=0;runXp=0;runLvUps=[];runSec=0;pendingOver=0;run=true;paused=false;newBest=false;
+  combo=0;comboT=0;runBestCombo=0;rushT=0;rushNext=RUSH_FIRST;runRush=0;hypeT=0;runVip=0;runMissions=0;
+  ensureDaily();syncBranch();syncCombo();syncEvent();
   save.stats.runs++;writeSave();
   showAgain(false);showMenuBtns(false);ov.hidden=true;ov.classList.remove('runstart','shopstart');
   if(how)how.hidden=true;if(fine)fine.hidden=true;showProfile(false);
   showHud(true);
   resetRound();
+  if(save.br.cur!=='main')toast(curBr().name+'開始營業');
   last=performance.now();
   cancelAnimationFrame(raf);
   raf=requestAnimationFrame(loop);
@@ -1119,7 +1261,8 @@ function gameOver(){
   var lvLine=runLvUps.length?'<span class="lvup">店舖升到 Lv'+runLvUps[runLvUps.length-1]+'！</span>':'';
   pauseEnd('打烊了',
     '營業額 <span class="big">$'+money+'</span>'+(nb?' <span class="lvup">新紀錄！</span>':'')+'<br>'
-    +'<span class="sum">服務 '+runServed+' 桌・經驗 +'+runXp+'・存款 '+fmt(save.wallet)+'</span> '+lvLine
+    +'<span class="sum">服務 '+runServed+' 桌・最高連擊 x'+runBestCombo+'・經驗 +'+runXp+'・存款 '+fmt(save.wallet)+'</span> '+lvLine
+    +(runMissions?'<span class="lvup">完成 '+runMissions+' 個任務</span>':'')
     +'<span class="pf-bar wide"><i style="width:'+Math.round(li.into/li.need*100)+'%"></i></span>'
     +(affordableCount()?'<span class="hint">有升級可以買了，去商店看看</span>':''),
     '再玩一次');
@@ -1165,14 +1308,37 @@ function renderPanel(){
         +(full?'<span class="sp-buy done">帶不下了</span>':'<button class="sp-buy'+(poor?' poor':'')+'" type="button" data-item="'+x.id+'">'+fmt(x.cost)+'</button>')+'</div>';
     });
     h+='</div>';
+  }else if(tab==='br'){
+    h='<div class="sp-grid three">';
+    BRANCHES.forEach(function(b){
+      var own=save.br.own.indexOf(b.id)>=0,here=save.br.cur===b.id,locked=!own&&li.lv<b.need,poor=!own&&!locked&&save.wallet<b.cost;
+      var btn=here?'<span class="sp-buy done">營業中</span>'
+        :own?'<button class="sp-buy" type="button" data-br="'+b.id+'">搬過去</button>'
+        :locked?'<span class="sp-buy lock">Lv'+b.need+' 解鎖</span>'
+        :'<button class="sp-buy'+(poor?' poor':'')+'" type="button" data-br="'+b.id+'">開店 '+fmt(b.cost)+'</button>';
+      h+='<div class="sp-card br-card br-'+b.id+(here?' here':'')+(locked?' locked':'')+'"><i class="br-pic" aria-hidden="true"></i><b>'+b.name+'</b><p>'+b.desc+'</p>'+btn+'</div>';
+    });
+    h+='</div>';
+  }else if(tab==='miss'){
+    ensureDaily();
+    var ml=save.daily?save.daily.list:[];
+    h='<div class="sp-miss">'+ml.map(function(m){
+      var k=missionDef(m.id),pct=Math.round(Math.min(1,m.p/m.n)*100),prog=k&&k.money?fmt(m.p)+' / '+fmt(m.n):m.p+' / '+m.n;
+      return '<div class="mi'+(m.done?' done':'')+'"><div class="mi-t"><b>'+missionText(m)+'</b><span>'+(m.done?'已完成 +'+fmt(m.r):'獎勵 '+fmt(m.r))+'</span></div><span class="pf-bar wide"><i style="width:'+pct+'%"></i></span><small>'+prog+'</small></div>';
+    }).join('')+'</div><div class="sp-foot"><small>每天半夜換新任務，進度跨很多次營業都算。完成馬上把獎勵存進存款。</small></div>';
   }else if(tab==='rec'){
     var st=save.stats,min=Math.floor(st.playSec/60);
     var rows=[['店舖等級','Lv'+li.lv+'（'+li.into+'/'+li.need+'）'],['最高營業額',fmt(st.best)],['一天最多服務',st.bestServed+' 桌'],
-      ['營業天數',st.runs+' 天'],['總共服務',st.served+' 桌'],['總營業額',fmt(st.earned)],['走掉的客人',st.lost+' 桌'],['營業時間',min+' 分鐘']];
+      ['營業天數',st.runs+' 天'],['總共服務',st.served+' 桌'],['總營業額',fmt(st.earned)],['走掉的客人',st.lost+' 桌'],['營業時間',min+' 分鐘'],
+      ['最高連擊','x'+st.bestCombo],['招待 VIP',st.vip+' 位'],['完成任務',st.missions+' 個'],['擁有分店',save.br.own.length+' 家']];
     h='<div class="sp-stats">'+rows.map(function(r){return '<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>'}).join('')+'</div>'
       +'<div class="sp-foot"><small>紀錄自動存在這支手機的瀏覽器，清除瀏覽器資料會不見。</small><button type="button" class="sp-reset'+(resetArm?' arm':'')+'" data-reset="1">'+(resetArm?'再點一次就清除全部':'清除全部進度')+'</button></div>';
   }else{
-    h='<div class="how sp-how">'+(how?how.innerHTML:'')+'<div><span>＋</span> 每送完一桌會拿到經驗，升等會解鎖更多升級，還會拿到獎勵金</div></div>';
+    h='<div class="how sp-how">'+(how?how.innerHTML:'')+'<div><span>＋</span> 每送完一桌會拿到經驗，升等會解鎖更多升級，還會拿到獎勵金</div>'
+      +'<div><span>連</span> 10 秒內接著送完下一桌就是連擊，每多一次多賺 10%，最多兩倍；有客人走掉就中斷</div>'
+      +'<div><span>峰</span> 營業一陣子會來尖峰時段，20 秒內客人變多，每桌賺 1.5 倍</div>'
+      +'<div><span>客</span> VIP 付兩倍但很急；小朋友只點飲料；網紅開心離開會帶來更多客人</div>'
+      +'<div><span>店</span> 升到 Lv5 可以開夜市店、Lv8 開百貨店，客人更多也賣更貴；每天還有 3 個任務拿獎勵</div></div>';
   }
   spBody.innerHTML=h;
   spBody.scrollTop=0;
@@ -1187,6 +1353,15 @@ function buyUpg(id){
   sfxCoins();flashPanel(u.name+' 升到 '+(lv+1)+' 級');
   renderPanel();
 }
+function buyBranch(id){
+  var b=brById(id);if(b.id!==id)return;
+  if(save.br.own.indexOf(id)<0){
+    if(lvInfo(save.xp).lv<b.need)return;
+    if(save.wallet<b.cost){flashPanel('存款還不夠');return}
+    save.wallet-=b.cost;save.br.own.push(id);sfxCoins();flashPanel(b.name+' 開張了！');
+  }else flashPanel('搬到 '+b.name);
+  save.br.cur=id;writeSave();syncBranch();renderPanel();
+}
 function buyItem(id){
   var x=null;ITEMS.forEach(function(y){if(y.id===id)x=y});if(!x)return;
   if(itemN(id)>=x.max)return;
@@ -1197,7 +1372,7 @@ function buyItem(id){
 }
 function resetAll(){
   if(!resetArm){resetArm=true;renderPanel();return}
-  save=freshSave();best=0;writeSave();G.setBest(KEY,0);
+  save=freshSave();best=0;writeSave();G.setBest(KEY,0);ensureDaily();syncBranch();
   up=U();resetArm=false;tab='up';renderPanel();flashPanel('已清除，從 Lv1 重新開始');
 }
 var flashT=0;
@@ -1225,11 +1400,12 @@ if(spBody){
   spBody.addEventListener('pointerup',pend);spBody.addEventListener('pointercancel',pend);spBody.addEventListener('pointerleave',pend);
   spBody.addEventListener('click',function(e){
     if(pmoved){pmoved=false;return}
-    var t=e.target.closest?e.target.closest('[data-buy],[data-item],[data-reset]'):null;
+    var t=e.target.closest?e.target.closest('[data-buy],[data-item],[data-reset],[data-br]'):null;
     if(!t)return;
     unlockAudio();
     if(t.hasAttribute('data-buy'))buyUpg(t.getAttribute('data-buy'));
     else if(t.hasAttribute('data-item'))buyItem(t.getAttribute('data-item'));
+    else if(t.hasAttribute('data-br'))buyBranch(t.getAttribute('data-br'));
     else resetAll();
   });
 }
@@ -1240,6 +1416,7 @@ if(spTabs)spTabs.addEventListener('click',function(e){
 if(spClose)spClose.addEventListener('click',closePanel);
 if(shopOpen)shopOpen.addEventListener('click',function(){unlockAudio();openPanel('up')});
 if(recOpen)recOpen.addEventListener('click',function(){openPanel('rec')});
+if(elProfile)elProfile.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('[data-open]'):null;if(b){unlockAudio();openPanel(b.getAttribute('data-open'))}});
 ITEMS.forEach(function(x){
   var b=d.getElementById(x.id+'Btn');
   if(b)b.addEventListener('click',function(e){e.stopPropagation();useItem(x.id)});
@@ -1270,7 +1447,7 @@ window.PCShop={
   takeDrink:takeDrink,
   advance:function(sec){
     if(!run)return;
-    update(sec);
+    runSec+=sec;update(sec);
     if(dirty){render();dirty=false}
     paint();
   },
@@ -1345,7 +1522,15 @@ window.PCShop={
   end:function(){lost=3;syncLives();gameOver();},
   save:function(){return JSON.parse(JSON.stringify(save))},
   give:function(n){save.wallet+=n;writeSave();renderPanel();syncShopBtn()},
-  info:function(){return {run:run,heat:heat,money:money,lost:lost,trays:trays.filter(Boolean).length,ready:trays.filter(function(x){return x&&x.flavor}).length,custs:custs.length,fryers:fryers.map(function(f){return {state:f.state,t:f.t,readySfx:!!f.readySfx,warnSfx:!!f.warnSfx}}),level:L()}},
+  rush:function(){rushNext=runSec},
+  serveOne:function(){
+    for(var i=0;i<custs.length;i++){var c=custs[i];if(c.leave||c.arrive>0)continue;
+      var o=c.order.filter(function(x){return !x.done})[0];if(!o)continue;
+      serveTo(c,{id:-1,type:o.type,flavor:o.flavor,drink:o.drink});return true}
+    return false;
+  },
+  setKind:function(i,k){if(custs[i]){custs[i].kind=k;mark()}},
+  info:function(){return {combo:combo,comboT:comboT,rushT:rushT,hypeT:hypeT,branch:save.br.cur,daily:save.daily,run:run,heat:heat,money:money,lost:lost,trays:trays.filter(Boolean).length,ready:trays.filter(function(x){return x&&x.flavor}).length,custs:custs.length,fryers:fryers.map(function(f){return {state:f.state,t:f.t,readySfx:!!f.readySfx,warnSfx:!!f.warnSfx}}),level:L()}},
   sfx:{
     unlock:unlockAudio,
     play:function(name){if(SFX[name])SFX[name]()},
@@ -1360,6 +1545,7 @@ window.PCShop={
   audio:function(){return G.audio?G.audio.info():null}
 };
 
+ensureDaily();syncBranch();
 lost=0;money=0;resetRound();
 preload();
 writeSave();
