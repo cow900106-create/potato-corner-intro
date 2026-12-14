@@ -1,7 +1,10 @@
 (function(){
 var d=document,G=window.PCGames;
 var ov=d.getElementById('ov'),ovT=d.getElementById('ovT'),ovS=d.getElementById('ovS'),go=d.getElementById('go');
-var how=d.getElementById('how'),ovlogo=d.getElementById('ovlogo'),wrap=d.getElementById('wrap');
+var how=d.getElementById('how'),wrap=d.getElementById('wrap');
+var elProfile=d.getElementById('profile'),elLv=d.getElementById('lvBadge'),elLostMax=d.getElementById('lostMax');
+var shopOpen=d.getElementById('shopOpen'),recOpen=d.getElementById('recOpen');
+var panel=d.getElementById('panel'),spBody=d.getElementById('spBody'),spTabs=d.getElementById('spTabs'),spWallet=d.getElementById('spWallet'),spClose=d.getElementById('spClose');
 var hud=d.getElementById('hud'),fine=d.getElementById('fine');
 var elMoney=d.getElementById('money'),elLost=d.getElementById('lost'),elHearts=d.getElementById('hearts');
 var elCusts=d.getElementById('custs');
@@ -9,8 +12,91 @@ var elRaws=d.getElementById('raws'),elFryers=d.getElementById('fryers'),elFlavs=
 var elTrays=d.getElementById('trays'),elDrinks=d.getElementById('drinks');
 var trashBtn=d.getElementById('trashBtn'),pauseBtn=d.getElementById('pauseBtn'),muteBtn=d.getElementById('muteBtn'),again=d.getElementById('again');
 var KEY='pcGameShopBest';
-var best=G.getBest(KEY);
 var SEATS=4,CUST_MARGIN=8,TRAYS=6;
+
+/* ---------- saved progress: wallet, level, upgrades, items, records ----------
+   One JSON blob in localStorage. "v" is the format version; load() upgrades
+   older blobs step by step and keeps fields it does not know, so a save from a
+   newer build is never wiped by an older one. */
+var SAVE_KEY='pcShopSave',SAVE_V=1;
+var UPG=[
+  {id:'fry',name:'快炸油鍋',desc:'炸熟時間縮短 15%',max:3,cost:[400,1000,2200],need:[1,2,4]},
+  {id:'burn',name:'控溫器',desc:'炸好後多 1.6 秒才會焦',max:3,cost:[300,800,1800],need:[1,2,3]},
+  {id:'seat',name:'舒適座椅',desc:'客人耐心多 10%',max:3,cost:[500,1300,2800],need:[1,3,5]},
+  {id:'drink',name:'快速飲料機',desc:'飲料裝杯快 30%',max:2,cost:[350,1200],need:[1,3]},
+  {id:'tip',name:'小費罐',desc:'小費多 25%',max:3,cost:[400,1100,2500],need:[2,3,5]},
+  {id:'menu',name:'招牌菜單',desc:'每份餐點多賣 10%',max:3,cost:[800,2000,4000],need:[2,4,6]},
+  {id:'fryer4',name:'第四口油鍋',desc:'多一個油鍋可以同時炸',max:1,cost:[3000],need:[4]},
+  {id:'heart',name:'好人緣',desc:'可以多走掉 1 桌客人',max:2,cost:[1500,4000],need:[3,6]}
+];
+var ITEMS=[
+  {id:'candy',name:'安撫糖果',desc:'營業中點一下，所有等待的客人耐心回滿',cost:300,max:9,hud:'糖果'},
+  {id:'bell',name:'快炸鈴',desc:'營業中點一下，油鍋裡正在炸的全部馬上炸好',cost:200,max:9,hud:'快炸'}
+];
+function freshSave(){
+  return {v:SAVE_V,wallet:0,xp:0,up:{},items:{},
+    stats:{runs:0,served:0,earned:0,best:0,bestServed:0,lost:0,playSec:0},created:Date.now()};
+}
+function num(x){x=Math.floor(+x);return isFinite(x)&&x>0?x:0}
+function migrate(o){
+  /* v0 = no blob yet: only the old best score key existed */
+  if(!o.v||o.v<1){o.v=1}
+  /* future: if(o.v<2){...;o.v=2} */
+  return o;
+}
+function loadSave(){
+  var raw=null,o=null;
+  try{raw=localStorage.getItem(SAVE_KEY)}catch(e){}
+  if(raw){
+    try{o=JSON.parse(raw)}catch(e){o=null}
+    if(!o||typeof o!=='object'){try{localStorage.setItem(SAVE_KEY+'_bad',raw)}catch(e){}o=null}
+  }
+  var f=freshSave();
+  if(!o)o=f;else o=migrate(o);
+  /* sanitize known fields, keep unknown ones */
+  o.wallet=num(o.wallet);o.xp=num(o.xp);
+  var up={};UPG.forEach(function(u){var lv=num(o.up&&o.up[u.id]);if(lv)up[u.id]=Math.min(u.max,lv)});
+  if(o.up&&typeof o.up==='object')for(var k in o.up)if(!(k in up)&&!UPG.some(function(u){return u.id===k}))up[k]=o.up[k];
+  o.up=up;
+  var it={};ITEMS.forEach(function(x){var n=num(o.items&&o.items[x.id]);if(n)it[x.id]=Math.min(x.max,n)});
+  o.items=it;
+  var st=o.stats&&typeof o.stats==='object'?o.stats:{};
+  for(var s in f.stats)st[s]=num(st[s]);
+  o.stats=st;
+  o.stats.best=Math.max(o.stats.best,G.getBest(KEY));
+  if(o.v<SAVE_V)o.v=SAVE_V;
+  return o;
+}
+var save=loadSave();
+var saveT=0;
+function writeSave(){
+  clearTimeout(saveT);saveT=0;
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify(save))}catch(e){}
+}
+function saveSoon(){if(!saveT)saveT=setTimeout(writeSave,800)}
+function upLv(id){return save.up[id]||0}
+function itemN(id){return save.items[id]||0}
+/* level from total xp: Lv2 at 10, then each level needs 6 more than the last */
+function lvNeed(lv){return 10+(lv-1)*6}
+function lvInfo(xp){
+  var lv=1,base=0;
+  while(xp>=base+lvNeed(lv)){base+=lvNeed(lv);lv++}
+  return {lv:lv,into:xp-base,need:lvNeed(lv)};
+}
+function maxLives(){return 3+upLv('heart')}
+function U(){
+  return {
+    fryers:upLv('fryer4')?4:3,
+    cookMul:Math.pow(0.85,upLv('fry')),
+    burnAdd:1.6*upLv('burn'),
+    patMul:1+0.1*upLv('seat'),
+    drinkMul:Math.pow(0.7,upLv('drink')),
+    tipMul:1+0.25*upLv('tip'),
+    priceMul:1+0.1*upLv('menu')
+  };
+}
+var up=U();
+var best=save.stats.best;
 var IMG='img/shop/';
 var FOOD={
   fries:{name:'薯條',price:80,img:IMG+'fries.webp',bin:IMG+'bin-fries.webp'},
@@ -42,18 +128,20 @@ function preload(){
   l.forEach(function(src){var i=new Image();i.src=src;preImgs.push(i)});
 }
 var run=false,paused=false,newBest=false,money=0,lost=0,pendingOver=0,fryers=[],trays=[],drinks=[],sel=null;
+var heat=0,runServed=0,runXp=0,runLvUps=[],runSec=0;
 var custs=[],spawnT=0,uid=1,last=0,raf=0,toastT=0,toastMsg='',dirty=true,coins=[];
 function mark(){dirty=true}
 function L(){
-  var t=1-Math.exp(-Math.max(0,money)/700);
+  /* difficulty follows base sales (heat), so a better menu price never makes the shop harder */
+  var t=1-Math.exp(-Math.max(0,heat)/700);
   return {
-    fryers:3,
+    fryers:up.fryers,
     spawn:7.0-t*3.3,
-    patience:Math.max(28,40-t*12),
-    cook:3.2,
-    burn:8.2,
+    patience:Math.max(28,40-t*12)*up.patMul,
+    cook:3.2*up.cookMul,
+    burn:8.2+up.burnAdd,
     combo:0.18+t*0.5,
-    drink:1.6
+    drink:1.6*up.drinkMul
   };
 }
 function nextId(){return uid++}
@@ -359,7 +447,10 @@ function makeOrder(comboChance){
 
 function resetRound(){
   spawnT=0.25;pendingOver=0;
-  fryers=[];for(var i=0;i<3;i++)fryers.push({id:i,food:null,t:0,state:'empty'});
+  fryers=[];for(var i=0;i<up.fryers;i++)fryers.push({id:i,food:null,t:0,state:'empty'});
+  sizzles.length=Math.max(sizzles.length,up.fryers);
+  if(elFryers){elFryers.classList.toggle('four',up.fryers>3);elFryers.parentNode.classList.toggle('four',up.fryers>3)}
+  syncItems();syncLv();
   trays=[null,null,null,null,null,null];
   drinks=DRINK_IDS.map(function(k){return {t:-1,cup:null,kind:k}});
   sel=null;custs=[];coins=[];
@@ -494,10 +585,14 @@ function serveTo(c, it, idx){
   sfxDing();
   var leftover=c.order.filter(function(o){return !o.done});
   if(leftover.length===0){
-    var price=0;
-    c.order.forEach(function(o){price+=FOOD[o.type].price});
-    var tip=Math.round(price*0.28*(c.patience/c.maxP));
+    var base=0;
+    c.order.forEach(function(o){base+=FOOD[o.type].price});
+    var price=Math.round(base*up.priceMul);
+    var tip=Math.round(price*0.28*up.tipMul*(c.patience/c.maxP));
+    heat+=base;
     addMoney(price+tip);
+    gainXp(c.order.length);
+    runServed++;save.stats.served++;saveSoon();
     sfxCoins();
     toast('+$'+(price+tip)+(tip?(' 含小費 $'+tip):''));
     spawnCoins(c.slot);
@@ -545,17 +640,61 @@ function tapCust(slot){
 }
 
 function syncLives(){
+  var mx=maxLives();
   if(elLost)elLost.textContent=String(lost);
+  if(elLostMax)elLostMax.textContent=String(mx);
   if(elHearts){
     var html='';
-    for(var i=0;i<3;i++)html+='<i class="heart'+(i<lost?' off':'')+'" aria-hidden="true"></i>';
+    for(var i=0;i<mx;i++)html+='<i class="heart'+(i<lost?' off':'')+'" aria-hidden="true"></i>';
     elHearts.innerHTML=html;
   }
-  if(elHearts&&elHearts.parentNode)elHearts.parentNode.setAttribute('aria-label','走掉 '+lost+'/3');
+  if(elHearts&&elHearts.parentNode)elHearts.parentNode.setAttribute('aria-label','走掉 '+lost+'/'+mx);
 }
 function addMoney(n){
   money+=n;
   elMoney.textContent='$'+money;
+  /* bank right away so leaving mid-shift never loses earnings */
+  save.wallet+=n;save.stats.earned+=n;saveSoon();
+}
+function gainXp(n){
+  var before=lvInfo(save.xp).lv;
+  save.xp+=n;runXp+=n;
+  var after=lvInfo(save.xp).lv;
+  for(var lv=before+1;lv<=after;lv++){
+    var bonus=100*lv;
+    save.wallet+=bonus;runLvUps.push(lv);
+    toast('店舖升到 Lv'+lv+'！獎勵 $'+bonus);sfxReady();
+  }
+  if(after!==before)writeSave();
+  syncLv();
+}
+function syncLv(){
+  var li=lvInfo(save.xp);
+  if(elLv)elLv.innerHTML='Lv<b>'+li.lv+'</b><i style="width:'+Math.round(li.into/li.need*100)+'%"></i>';
+}
+function syncItems(){
+  ITEMS.forEach(function(x){
+    var b=d.getElementById(x.id+'Btn');if(!b)return;
+    var n=itemN(x.id);
+    b.hidden=!n;
+    var c=b.querySelector('b');if(c)c.textContent=String(n);
+  });
+}
+function useItem(id){
+  if(!run||pendingOver>0)return;
+  if(!itemN(id)){toast('可以在商店買');return}
+  var used=false;
+  if(id==='candy'){
+    custs.forEach(function(c){if(!c.leave&&c.arrive<=0){c.patience=c.maxP;used=true}});
+    if(used)toast('客人心情變好了');
+  }else if(id==='bell'){
+    var cfg=L();
+    fryers.forEach(function(f){if(f.state==='cook'){f.t=cfg.cook;used=true}});
+    if(used)toast('全部炸好了');
+  }
+  if(!used){toast(id==='candy'?'現在沒有客人在等':'油鍋裡沒有正在炸的');return}
+  save.items[id]--;if(!save.items[id])delete save.items[id];
+  writeSave();syncItems();mark();
 }
 
 
@@ -627,9 +766,9 @@ function update(dt){
     if(pendingOver>0)return;
     c.patience-=dt;
     if(c.patience<=0){
-      c.leave='gone';c.leaveT=0.55;lost=Math.min(3,lost+1);syncLives();
+      c.leave='gone';c.leaveT=0.55;lost=Math.min(maxLives(),lost+1);syncLives();save.stats.lost++;saveSoon();
       sfxLeave();toast('客人走了');mark();
-      if(lost>=3)pendingOver=0.45;
+      if(lost>=maxLives())pendingOver=0.45;
     }
   });
   var n=custs.length;custs=custs.filter(function(c){return !(c.leave&&c.leaveT<=0)});if(custs.length!==n)mark();
@@ -862,6 +1001,7 @@ function paint(){
 function loop(ts){
   if(!run)return;
   var dt=Math.min((ts-last)/1000,.05);last=ts;
+  runSec+=dt;
   update(dt);
   if(dirty){render();dirty=false}
   paint();
@@ -874,18 +1014,61 @@ function showHud(on){
   if(on)d.body.classList.add('playing');
   else d.body.classList.remove('playing');
 }
-function saveBest(){if(money>best){best=money;newBest=true;G.setBest(KEY,best)}}
+function saveBest(){
+  if(money>best){best=money;newBest=true;G.setBest(KEY,best)}
+  var st=save.stats;
+  if(money>st.best)st.best=money;
+  if(runServed>st.bestServed)st.bestServed=runServed;
+  if(runSec>0){st.playSec+=Math.round(runSec);runSec=0}
+  writeSave();
+}
 function showAgain(on){if(again)again.style.display=on?'':'none'}
+function showMenuBtns(on){
+  if(shopOpen)shopOpen.style.display=on?'':'none';
+  if(recOpen)recOpen.style.display=on?'':'none';
+}
+function fmt(n){return '$'+Math.round(n).toLocaleString('zh-TW')}
+function profileHtml(){
+  var li=lvInfo(save.xp);
+  return '<div class="pf-lv">店舖 <b>Lv'+li.lv+'</b><span class="pf-bar"><i style="width:'+Math.round(li.into/li.need*100)+'%"></i></span><small>'+li.into+'/'+li.need+'</small></div>'
+    +'<div class="pf-row"><span>存款 <b>'+fmt(save.wallet)+'</b></span><span>最高 <b>'+fmt(save.stats.best)+'</b></span></div>';
+}
+function showProfile(on){
+  if(!elProfile)return;
+  elProfile.hidden=!on;
+  if(on)elProfile.innerHTML=profileHtml();
+}
+function affordableCount(){
+  var li=lvInfo(save.xp).lv,n=0;
+  UPG.forEach(function(u){var lv=upLv(u.id);if(lv<u.max&&li>=u.need[lv]&&save.wallet>=u.cost[lv])n++});
+  return n;
+}
+function syncShopBtn(){
+  if(!shopOpen)return;
+  var n=affordableCount();
+  shopOpen.innerHTML='商店'+(n?'<span class="dot">'+n+'</span>':'');
+}
+function homeScreen(){
+  ov.classList.add('shopstart');
+  ovT.textContent='薯條小店長';
+  ovS.textContent='不限時間，一直營業。客人耐心用完走掉算 1 次，滿 '+maxLives()+' 次就打烊。請橫放手機遊玩。';
+  var first=!save.stats.runs;
+  if(how)how.hidden=!first;
+  showProfile(!first);
+  if(fine)fine.hidden=false;
+  go.textContent='開始營業';showAgain(false);showMenuBtns(true);syncShopBtn();
+  ov.hidden=false;
+}
 function pauseGame(){
   if(!run||pendingOver>0)return;
   run=false;paused=true;cancelAnimationFrame(raf);stopAllSfx();
   if(G.audio)G.audio.stopBgm();
   saveBest();
   if(drag){drag=null;if(ghost){ghost.remove();ghost=null}}
-  ov.classList.remove('runstart','shopstart');if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
+  ov.classList.remove('runstart','shopstart');if(how)how.hidden=true;if(fine)fine.hidden=true;showProfile(false);
   showHud(false);
-  ovT.textContent='暫停中';ovS.innerHTML='營業額 $'+money+'，走掉 '+lost+'/3<br>點「繼續」接著營業';
-  go.textContent='繼續';go.dataset.next='';showAgain(true);ov.hidden=false;
+  ovT.textContent='暫停中';ovS.innerHTML='營業額 $'+money+'，走掉 '+lost+'/'+maxLives()+'<br>錢已經存進存款，點「繼續」接著營業';
+  go.textContent='繼續';go.dataset.next='';showAgain(true);showMenuBtns(false);ov.hidden=false;
 }
 function resume(){
   if(!paused)return;
@@ -903,8 +1086,12 @@ function resume(){
 function start(){
   unlockAudio();
   if(G.audio)G.audio.startBgm('shop');
-  money=0;lost=0;pendingOver=0;run=true;paused=false;newBest=false;showAgain(false);ov.hidden=true;ov.classList.remove('runstart','shopstart');
-  if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
+  closePanel();
+  up=U();
+  money=0;lost=0;heat=0;runServed=0;runXp=0;runLvUps=[];runSec=0;pendingOver=0;run=true;paused=false;newBest=false;
+  save.stats.runs++;writeSave();
+  showAgain(false);showMenuBtns(false);ov.hidden=true;ov.classList.remove('runstart','shopstart');
+  if(how)how.hidden=true;if(fine)fine.hidden=true;showProfile(false);
   showHud(true);
   resetRound();
   last=performance.now();
@@ -919,17 +1106,144 @@ function pauseEnd(title,msg,againTxt){
   var tip=d.getElementById('toast');
   if(tip){tip.textContent='';tip.className='toast'}
   ov.classList.remove('runstart','shopstart');
-  if(how)how.hidden=true;if(ovlogo)ovlogo.hidden=true;if(fine)fine.hidden=true;
+  if(how)how.hidden=true;if(fine)fine.hidden=true;showProfile(false);
   showHud(false);
   ovT.textContent=title;
-  ovS.innerHTML=msg;go.textContent=againTxt;ov.hidden=false;
+  ovS.innerHTML=msg;go.textContent=againTxt;showMenuBtns(true);syncShopBtn();ov.hidden=false;
 }
 
 function gameOver(){
   stopAllSfx();sfxOver();
   saveBest();var nb=newBest;
-  pauseEnd('客人走光了','營業額 <span class="big">$'+money+'</span><br>'+(nb?'新的最高分！':'最高分 $'+best)+G.pickHtml(),'再玩一次');
+  var li=lvInfo(save.xp);
+  var lvLine=runLvUps.length?'<span class="lvup">店舖升到 Lv'+runLvUps[runLvUps.length-1]+'！</span>':'';
+  pauseEnd('打烊了',
+    '營業額 <span class="big">$'+money+'</span>'+(nb?' <span class="lvup">新紀錄！</span>':'')+'<br>'
+    +'<span class="sum">服務 '+runServed+' 桌・經驗 +'+runXp+'・存款 '+fmt(save.wallet)+'</span>'+lvLine
+    +'<span class="pf-bar wide"><i style="width:'+Math.round(li.into/li.need*100)+'%"></i></span>'
+    +(affordableCount()?'<span class="hint">有升級可以買了，去商店看看</span>':'')+G.pickHtml(),
+    '再玩一次');
 }
+
+/* ---------- shop / records panel ---------- */
+var tab='up',resetArm=false;
+function openPanel(t){
+  tab=t||'up';resetArm=false;
+  panel.hidden=false;renderPanel();
+}
+function closePanel(){
+  if(!panel||panel.hidden)return;
+  panel.hidden=true;
+  if(!run&&!paused){
+    if(ov.classList.contains('shopstart'))homeScreen();
+    else{syncShopBtn();var h=ovS.querySelector('.hint');if(h&&!affordableCount())h.remove()}
+  }
+}
+function renderPanel(){
+  if(!panel||panel.hidden)return;
+  var li=lvInfo(save.xp);
+  spWallet.innerHTML='Lv'+li.lv+'・存款 <b>'+fmt(save.wallet)+'</b>';
+  [].forEach.call(spTabs.querySelectorAll('button'),function(b){b.classList.toggle('on',b.getAttribute('data-tab')===tab)});
+  var h='';
+  if(tab==='up'){
+    h='<div class="sp-grid">';
+    UPG.forEach(function(u){
+      var lv=upLv(u.id),maxed=lv>=u.max,need=maxed?0:u.need[lv],cost=maxed?0:u.cost[lv];
+      var locked=!maxed&&li.lv<need,poor=!maxed&&!locked&&save.wallet<cost;
+      var pips='';for(var i=0;i<u.max;i++)pips+='<i'+(i<lv?' class="on"':'')+'></i>';
+      var btn=maxed?'<span class="sp-buy done">已滿級</span>'
+        :locked?'<span class="sp-buy lock">Lv'+need+' 解鎖</span>'
+        :'<button class="sp-buy'+(poor?' poor':'')+'" type="button" data-buy="'+u.id+'">'+fmt(cost)+'</button>';
+      h+='<div class="sp-card'+(maxed?' maxed':'')+(locked?' locked':'')+'"><b>'+u.name+'</b><span class="pips">'+pips+'</span><p>'+u.desc+'</p>'+btn+'</div>';
+    });
+    h+='</div>';
+  }else if(tab==='items'){
+    h='<div class="sp-grid two">';
+    ITEMS.forEach(function(x){
+      var n=itemN(x.id),full=n>=x.max,poor=save.wallet<x.cost;
+      h+='<div class="sp-card"><b>'+x.name+'</b><span class="own">持有 '+n+'/'+x.max+'</span><p>'+x.desc+'。有道具時，按鈕會出現在上方。</p>'
+        +(full?'<span class="sp-buy done">帶不下了</span>':'<button class="sp-buy'+(poor?' poor':'')+'" type="button" data-item="'+x.id+'">'+fmt(x.cost)+'</button>')+'</div>';
+    });
+    h+='</div>';
+  }else if(tab==='rec'){
+    var st=save.stats,min=Math.floor(st.playSec/60);
+    var rows=[['店舖等級','Lv'+li.lv+'（'+li.into+'/'+li.need+'）'],['最高營業額',fmt(st.best)],['一天最多服務',st.bestServed+' 桌'],
+      ['營業天數',st.runs+' 天'],['總共服務',st.served+' 桌'],['總營業額',fmt(st.earned)],['走掉的客人',st.lost+' 桌'],['營業時間',min+' 分鐘']];
+    h='<div class="sp-stats">'+rows.map(function(r){return '<div><span>'+r[0]+'</span><b>'+r[1]+'</b></div>'}).join('')+'</div>'
+      +'<div class="sp-foot"><small>紀錄自動存在這支手機的瀏覽器，清除瀏覽器資料會不見。</small><button type="button" class="sp-reset'+(resetArm?' arm':'')+'" data-reset="1">'+(resetArm?'再點一次就清除全部':'清除全部進度')+'</button></div>';
+  }else{
+    h='<div class="how sp-how">'+(how?how.innerHTML:'')+'<div><span>＋</span> 每送完一桌會拿到經驗，升等會解鎖更多升級，還會拿到獎勵金</div></div>';
+  }
+  spBody.innerHTML=h;
+  spBody.scrollTop=0;
+}
+function buyUpg(id){
+  var u=null;UPG.forEach(function(x){if(x.id===id)u=x});if(!u)return;
+  var lv=upLv(id);if(lv>=u.max)return;
+  if(lvInfo(save.xp).lv<u.need[lv])return;
+  var cost=u.cost[lv];
+  if(save.wallet<cost){flashPanel('存款還不夠');return}
+  save.wallet-=cost;save.up[id]=lv+1;writeSave();
+  sfxCoins();flashPanel(u.name+' 升到 '+(lv+1)+' 級');
+  renderPanel();
+}
+function buyItem(id){
+  var x=null;ITEMS.forEach(function(y){if(y.id===id)x=y});if(!x)return;
+  if(itemN(id)>=x.max)return;
+  if(save.wallet<x.cost){flashPanel('存款還不夠');return}
+  save.wallet-=x.cost;save.items[id]=itemN(id)+1;writeSave();
+  sfxCoins();flashPanel('買了 '+x.name);
+  renderPanel();syncItems();
+}
+function resetAll(){
+  if(!resetArm){resetArm=true;renderPanel();return}
+  save=freshSave();best=0;writeSave();G.setBest(KEY,0);
+  up=U();resetArm=false;tab='up';renderPanel();flashPanel('已清除，從 Lv1 重新開始');
+}
+var flashT=0;
+function flashPanel(m){
+  var f=d.getElementById('spFlash');
+  if(!f){f=d.createElement('div');f.id='spFlash';f.className='sp-flash';panel.appendChild(f)}
+  f.textContent=m;f.classList.add('on');
+  clearTimeout(flashT);flashT=setTimeout(function(){f.classList.remove('on')},1300);
+}
+/* touch-action:none on the page blocks native scroll, so drag the panel body by hand.
+   In portrait the stage is rotated -90deg, so the panel's own y axis runs along the screen's x. */
+var pdrag=null,pmoved=false;
+function axisDelta(e){
+  var rot=window.matchMedia&&window.matchMedia('(orientation: portrait)').matches;
+  return rot?(e.clientX-pdrag.x):(e.clientY-pdrag.y);
+}
+if(spBody){
+  spBody.addEventListener('pointerdown',function(e){pdrag={x:e.clientX,y:e.clientY,top:spBody.scrollTop};pmoved=false});
+  spBody.addEventListener('pointermove',function(e){
+    if(!pdrag)return;var dd=axisDelta(e);
+    if(Math.abs(dd)>8)pmoved=true;
+    if(pmoved)spBody.scrollTop=pdrag.top-dd;
+  });
+  var pend=function(){pdrag=null};
+  spBody.addEventListener('pointerup',pend);spBody.addEventListener('pointercancel',pend);spBody.addEventListener('pointerleave',pend);
+  spBody.addEventListener('click',function(e){
+    if(pmoved){pmoved=false;return}
+    var t=e.target.closest?e.target.closest('[data-buy],[data-item],[data-reset]'):null;
+    if(!t)return;
+    unlockAudio();
+    if(t.hasAttribute('data-buy'))buyUpg(t.getAttribute('data-buy'));
+    else if(t.hasAttribute('data-item'))buyItem(t.getAttribute('data-item'));
+    else resetAll();
+  });
+}
+if(spTabs)spTabs.addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('[data-tab]'):null;
+  if(b){tab=b.getAttribute('data-tab');resetArm=false;renderPanel()}
+});
+if(spClose)spClose.addEventListener('click',closePanel);
+if(shopOpen)shopOpen.addEventListener('click',function(){unlockAudio();openPanel('up')});
+if(recOpen)recOpen.addEventListener('click',function(){openPanel('rec')});
+ITEMS.forEach(function(x){
+  var b=d.getElementById(x.id+'Btn');
+  if(b)b.addEventListener('click',function(e){e.stopPropagation();useItem(x.id)});
+});
 
 go.addEventListener('click',function(){
   unlockAudio();
@@ -946,7 +1260,7 @@ if(pauseBtn)pauseBtn.addEventListener('click',pauseGame);
 d.addEventListener('visibilitychange',function(){
   if(d.hidden&&run)pauseGame();
 });
-G.saveOnLeave(function(){if(run||paused)saveBest()});
+G.saveOnLeave(function(){if(run||paused)saveBest();else writeSave()});
 
 window.PCShop={
   start:start,
@@ -1029,7 +1343,9 @@ window.PCShop={
     mark();render();paint();
   },
   end:function(){lost=3;syncLives();gameOver();},
-  info:function(){return {run:run,money:money,lost:lost,trays:trays.filter(Boolean).length,ready:trays.filter(function(x){return x&&x.flavor}).length,custs:custs.length,fryers:fryers.map(function(f){return {state:f.state,t:f.t,readySfx:!!f.readySfx,warnSfx:!!f.warnSfx}}),level:L()}},
+  save:function(){return JSON.parse(JSON.stringify(save))},
+  give:function(n){save.wallet+=n;writeSave();renderPanel();syncShopBtn()},
+  info:function(){return {run:run,heat:heat,money:money,lost:lost,trays:trays.filter(Boolean).length,ready:trays.filter(function(x){return x&&x.flavor}).length,custs:custs.length,fryers:fryers.map(function(f){return {state:f.state,t:f.t,readySfx:!!f.readySfx,warnSfx:!!f.warnSfx}}),level:L()}},
   sfx:{
     unlock:unlockAudio,
     play:function(name){if(SFX[name])SFX[name]()},
@@ -1046,5 +1362,6 @@ window.PCShop={
 
 lost=0;money=0;resetRound();
 preload();
-if(best>0)ovS.appendChild(d.createTextNode('　最高 $'+best));
+writeSave();
+homeScreen();
 })();
