@@ -870,3 +870,11 @@ body.play.shoppage .overlay .rec a.go{padding:4px 12px;font-size:14px}
 @media (max-height:340px){
   body.play.shoppage .overlay .rec{display:none}
 }
+/* fullscreen button + iPhone tip (shop-tycoon) */
+body.play.shoppage .overlay .fsbtn{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));z-index:3;appearance:none;border:0;background:rgba(0,0,0,.4);color:#fff;font-weight:800;font-size:12px;line-height:1;border-radius:99px;padding:7px 12px;cursor:pointer;font-family:inherit}
+body.play.shoppage .overlay .fsbtn[hidden]{display:none}
+body.play.shoppage .overlay .fstip{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 24px;background:rgba(6,50,20,.94);text-align:center}
+body.play.shoppage .overlay .fstip[hidden]{display:none}
+body.play.shoppage .overlay .fstip p{margin:0;max-width:460px;font-size:14px;line-height:1.5}
+body.play.shoppage .overlay .fstip b{color:#fce404;font-size:16px}
+body.play.shoppage .overlay .fstip .fstip-s{font-size:12px;color:#cfe8d6}
