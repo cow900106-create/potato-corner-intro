@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" class="shoppage">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#148c44">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>薯條小店長 升級版（非官方小遊戲）</title>
+<meta name="description" content="經營一間 Potato Corner 小店：下鍋、調味、做飲料，在客人離開前把餐點送對。請橫放手機遊玩。非官方小遊戲。">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="games.css?v=37">
+</head>
+<body class="play shoppage">
+<div class="stagewrap" id="wrap">
+<div class="shop-stage" id="stage" aria-label="薯條小店長遊戲畫面">
+  <div class="shop-tophud" id="hud">
+    <div class="hud-left">
+      
+      <div class="hud-coin">金幣 <b id="money">$0</b></div>
+      <div class="hud-lv" id="lvBadge" aria-label="店舖等級">Lv<b>1</b><i></i></div>
+    </div>
+    <div class="hud-right">
+      <button class="hud-item" id="candyBtn" type="button" hidden>糖果 <b>0</b></button>
+      <button class="hud-item" id="bellBtn" type="button" hidden>快炸 <b>0</b></button>
+      <div class="hud-lives" aria-label="走掉 0/3">
+        <span class="lives-lab">走掉 <b id="lost">0</b>/<span id="lostMax">3</span></span>
+        <span class="hearts" id="hearts"><i class="heart" aria-hidden="true"></i><i class="heart" aria-hidden="true"></i><i class="heart" aria-hidden="true"></i></span>
+      </div>
+      <button class="hud-pause" id="pauseBtn" type="button" hidden>暫停</button>
+    </div>
+  </div>
+  <button class="hud-mute" id="muteBtn" type="button" aria-pressed="false" aria-label="音效" title="音效">聲音</button>
+  <div class="plaza" aria-hidden="true"></div>
+  <div class="custs" id="custs"></div>
+  <div class="counter" id="counter">
+    <div class="counter-deck">
+      <div class="col col-3" id="drinks"></div>
+      <div class="col col-3" id="raws"></div>
+      <div class="col col-jars" id="flavs"></div>
+      <div class="col col-trays" id="trays"></div>
+      <div class="col col-3 col-fryers" id="fryers"></div>
+      <button class="trash-eq" id="trashBtn" type="button" title="丟掉">
+        <img class="art" src="img/shop/trash.webp" alt="" draggable="false">
+      </button>
+    </div>
+  </div>
+</div>
+<div class="overlay shopstart" id="ov">
+<p class="ovt" id="ovT">薯條小店長</p>
+<p class="ovs" id="ovS">不限時間，一直營業。客人耐心用完走掉算 1 次，滿 3 次就打烊。請橫放手機遊玩。</p>
+<div class="profile" id="profile"></div>
+<div class="how" id="how">
+<div><span>1</span> 點薯條、捲捲薯或雞米花下油鍋，炸籃裡的炸物半浮在金黃油裡冒泡</div>
+<div><span>2</span> 炸好放到紙盒，點選後撒調味粉，撒完在同一格就能出餐</div>
+<div><span>3</span> 三台飲料機分別是可樂、雪碧、紅茶；點對應機台，杯子會出現在出口。點完成品會自動送給點同一種飲料的客人，送錯種類不算</div>
+<div><span>！</span> 組合餐要全部送對才算完成。賺的錢會存起來，打烊後到商店買升級和道具</div>
+</div>
+<div class="ovbtns">
+<button class="btn" id="go" type="button">開始營業</button>
+<button class="btn quiet" id="again" type="button" style="display:none">重新開始</button>
+<button class="btn quiet" id="shopOpen" type="button">商店</button>
+<button class="btn quiet" id="recOpen" type="button">紀錄</button>
+</div>
+<p class="fine" id="fine">進度和紀錄只存在這支手機的瀏覽器。這是非官方小遊戲，沒有兌換或獎品。</p>
+</div>
+<div class="spanel" id="panel" hidden role="dialog" aria-label="店長商店">
+<div class="sp-head">
+<div class="sp-tabs" id="spTabs">
+<button type="button" data-tab="up" class="on">升級</button>
+<button type="button" data-tab="items">道具</button>
+<button type="button" data-tab="rec">紀錄</button>
+<button type="button" data-tab="how">玩法</button>
+</div>
+<div class="sp-wallet" id="spWallet"></div>
+<button class="sp-close" id="spClose" type="button">關閉</button>
+</div>
+<div class="sp-body" id="spBody"></div>
+</div>
+</div>
+<script src="games.js?v=8"></script>
+<script src="shop.js?v=20261214"></script>
+</body>
+</html>
