@@ -856,3 +856,17 @@ body.play.shoppage .overlay .ovs .lvup{display:inline-block;margin-left:6px}
   .sp-card b{font-size:13px}
   .sp-stats b{font-size:14px}
 }
+body.play.shoppage .overlay .rec{padding:6px 10px}
+body.play.shoppage .overlay .rec .recb{margin:3px 0}
+body.play.shoppage .overlay .rec img{width:44px;height:44px}
+body.play.shoppage .overlay .rec b{font-size:15px}
+body.play.shoppage .overlay .rec span.rt{font-size:12.5px}
+body.play.shoppage .overlay .rec a.go{padding:4px 12px;font-size:14px}
+@media (max-height:400px){
+  body.play.shoppage .overlay .ovt{font-size:20px}
+  body.play.shoppage .overlay .big{font-size:28px}
+  body.play.shoppage .overlay .rec span.rt{display:none}
+}
+@media (max-height:340px){
+  body.play.shoppage .overlay .rec{display:none}
+}

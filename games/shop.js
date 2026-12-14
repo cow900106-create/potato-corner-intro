@@ -1119,7 +1119,7 @@ function gameOver(){
   var lvLine=runLvUps.length?'<span class="lvup">店舖升到 Lv'+runLvUps[runLvUps.length-1]+'！</span>':'';
   pauseEnd('打烊了',
     '營業額 <span class="big">$'+money+'</span>'+(nb?' <span class="lvup">新紀錄！</span>':'')+'<br>'
-    +'<span class="sum">服務 '+runServed+' 桌・經驗 +'+runXp+'・存款 '+fmt(save.wallet)+'</span>'+lvLine
+    +'<span class="sum">服務 '+runServed+' 桌・經驗 +'+runXp+'・存款 '+fmt(save.wallet)+'</span> '+lvLine
     +'<span class="pf-bar wide"><i style="width:'+Math.round(li.into/li.need*100)+'%"></i></span>'
     +(affordableCount()?'<span class="hint">有升級可以買了，去商店看看</span>':'')+G.pickHtml(),
     '再玩一次');
