@@ -689,8 +689,8 @@ function useItem(id){
     if(used)toast('客人心情變好了');
   }else if(id==='bell'){
     var cfg=L();
-    fryers.forEach(function(f){if(f.state==='cook'){f.t=cfg.cook;used=true}});
-    if(used)toast('全部炸好了');
+    fryers.forEach(function(f){if(f.state==='cook'){f.t=cfg.cook;f.state='ready';f.readySfx=true;f.warnSfx=false;used=true}});
+    if(used){toast('全部炸好了');sfxReady();syncSizzle()}
   }
   if(!used){toast(id==='candy'?'現在沒有客人在等':'油鍋裡沒有正在炸的');return}
   save.items[id]--;if(!save.items[id])delete save.items[id];
