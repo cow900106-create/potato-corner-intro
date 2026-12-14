@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>shop test</title>
+<style>body{margin:0;background:#333;color:#fff;font:12px sans-serif}iframe{border:0;display:block;background:#000}#c button{margin:2px}</style></head>
+<body><div id="c">
+<button onclick="f().PCShop.give(5000)">+5000</button>
+<button onclick="f().PCShop.start()">start</button>
+<button onclick="f().PCShop.seed()">seed</button>
+<button onclick="f().PCShop.end()">end</button>
+<button onclick="xp()">xp+60</button>
+<button onclick="f().localStorage.setItem('pcShopSave','{bad json');f().location.reload()">corrupt</button>
+<button onclick="f().localStorage.removeItem('pcShopSave');f().localStorage.setItem('pcGameShopBest','4321');f().location.reload()">old-save</button>
+<button onclick="sz(667,375)">667x375</button><button onclick="sz(568,320)">568x320</button><button onclick="sz(375,667)">375x667p</button>
+<span id="o"></span></div>
+<iframe id="fr" src="shop.html" width="667" height="375"></iframe>
+<script>
+function f(){return document.getElementById('fr').contentWindow}
+function sz(w,h){var e=document.getElementById('fr');e.width=w;e.height=h}
+function xp(){var w=f();var s=JSON.parse(w.localStorage.getItem('pcShopSave'));s.xp+=60;w.localStorage.setItem('pcShopSave',JSON.stringify(s));w.location.reload()}
+setInterval(function(){try{document.getElementById('o').textContent=f().localStorage.getItem('pcShopSave')}catch(e){}},1000);
+</script></body></html>
