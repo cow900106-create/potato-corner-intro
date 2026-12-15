@@ -37,8 +37,8 @@ var ITEMS=[
 /* branches: each one changes the scene, how busy it gets and how much a dish sells for */
 var BRANCHES=[
   {id:'main',name:'本店',desc:'廣場上的第一家店',cost:0,need:1,pay:1,spawn:1,pat:1,vip:1},
-  {id:'night',name:'夜市店',desc:'燈籠下的夜市，客人多 20%，每份多賣 25%',cost:6000,need:5,pay:1.25,spawn:0.82,pat:0.95,vip:1},
-  {id:'mall',name:'百貨店',desc:'明亮的百貨美食街，客人多 35%，每份多賣 55%，VIP 常來',cost:18000,need:8,pay:1.55,spawn:0.72,pat:0.9,vip:2}
+  {id:'night',name:'夜市店',desc:'燈籠下的夜市，客人多 20%，每份多賣 25%',sigTxt:'招牌：檸檬紅茶、梅子粉',sig:{drink:'lemon',flav:'plum'},cost:6000,need:5,pay:1.25,spawn:0.82,pat:0.95,vip:1},
+  {id:'mall',name:'百貨店',desc:'明亮的百貨美食街，客人多 35%，每份多賣 55%，VIP 常來',sigTxt:'招牌：綠茶、日式芥末',sig:{drink:'green',flav:'wasabi'},cost:18000,need:8,pay:1.55,spawn:0.72,pat:0.9,vip:2}
 ];
 function brById(id){for(var i=0;i<BRANCHES.length;i++)if(BRANCHES[i].id===id)return BRANCHES[i];return BRANCHES[0]}
 /* daily missions: 3 picked by the date, progress kept for the whole day */
@@ -181,22 +181,32 @@ var DRINK_IDS=['cola','sprite','tea'];
 var DRINKS={
   cola:{id:'cola',name:'可樂',img:IMG+'cup-cola.webp',machine:IMG+'drink-cola.webp'},
   sprite:{id:'sprite',name:'雪碧',img:IMG+'cup-sprite.webp',machine:IMG+'drink-sprite.webp'},
-  tea:{id:'tea',name:'紅茶',img:IMG+'cup-tea.webp',machine:IMG+'drink-tea.webp'}
+  tea:{id:'tea',name:'紅茶',img:IMG+'cup-tea.webp',machine:IMG+'drink-tea.webp'},
+  lemon:{id:'lemon',name:'檸檬紅茶',img:IMG+'cup-lemon.webp',machine:IMG+'drink-lemon.webp'},
+  green:{id:'green',name:'綠茶',img:IMG+'cup-green.webp',machine:IMG+'drink-green.webp'}
 };
 var FLAV={
   onion:{name:'酸奶洋蔥',short:'洋蔥',img:IMG+'powder-onion.webp'},
   bbq:{name:'碳烤BBQ',short:'BBQ',img:IMG+'powder-bbq.webp'},
   cheese:{name:'香濃起司',short:'起司',img:IMG+'powder-cheese.webp'},
-  chili:{name:'香辣BBQ',short:'香辣',img:IMG+'powder-chili.webp'}
+  chili:{name:'香辣BBQ',short:'香辣',img:IMG+'powder-chili.webp'},
+  plum:{name:'梅子粉',short:'梅粉',img:IMG+'powder-plum.webp'},
+  wasabi:{name:'日式芥末',short:'芥末',img:IMG+'powder-wasabi.webp'}
 };
 var FOODS=['fries','loopy','pops'],FLAVS=['onion','bbq','cheese','chili'];
+/* each branch adds its own signature drink and flavor to the base menu; they sell for a little more */
+var SIG_BONUS=20,SIG_CHANCE=0.35;
+function brSig(){return curBr().sig||null}
+function menuDrinks(){var g=brSig();return g?DRINK_IDS.concat([g.drink]):DRINK_IDS.slice()}
+function menuFlavs(){var g=brSig();return g?FLAVS.concat([g.flav]):FLAVS.slice()}
+function isSig(o){var g=brSig();return !!(g&&o&&(o.drink===g.drink||o.flavor===g.flav))}
 var SKINS=['a','b','c','d'];
 var preImgs=[];
 function preload(){
   var l=[IMG+'fryer-basket-empty.webp',IMG+'cup-empty.webp',IMG+'coin.webp',IMG+'trash.webp'];
   FOODS.forEach(function(k){l.push(FOOD[k].img,FOOD[k].bin);['cook','ready','burnt'].forEach(function(s){l.push(IMG+'fryer-'+k+'-'+s+'.webp')})});
-  DRINK_IDS.forEach(function(k){l.push(DRINKS[k].img,DRINKS[k].machine)});
-  FLAVS.forEach(function(k){l.push(FLAV[k].img)});
+  Object.keys(DRINKS).forEach(function(k){l.push(DRINKS[k].img,DRINKS[k].machine)});
+  Object.keys(FLAV).forEach(function(k){l.push(FLAV[k].img)});
   SKINS.forEach(function(k){['idle','happy','angry'].forEach(function(m){l.push(IMG+'cust-'+k+'-'+m+'.webp')})});
   l.forEach(function(src){var i=new Image();i.src=src;preImgs.push(i)});
 }
@@ -515,8 +525,9 @@ function moodOf(c){
 }
 
 function makeOrder(comboChance,kind){
-  function oneFood(){return {type:FOODS[Math.random()*FOODS.length|0],flavor:FLAVS[Math.random()*FLAVS.length|0],done:0}}
-  function oneDrink(){return {type:'drink',drink:DRINK_IDS[Math.random()*DRINK_IDS.length|0],flavor:null,done:0}}
+  var g=brSig();
+  function oneFood(){return {type:FOODS[Math.random()*FOODS.length|0],flavor:(g&&Math.random()<SIG_CHANCE)?g.flav:FLAVS[Math.random()*FLAVS.length|0],done:0}}
+  function oneDrink(){return {type:'drink',drink:(g&&Math.random()<SIG_CHANCE)?g.drink:DRINK_IDS[Math.random()*DRINK_IDS.length|0],flavor:null,done:0}}
   if(kind==='kid')return Math.random()<.4?[oneDrink(),oneDrink()]:[oneDrink()];
   var r=Math.random();
   /* VIP keeps the usual order size: wider orders overlap the next seat on phones */
@@ -532,7 +543,7 @@ function resetRound(){
   if(elFryers){elFryers.classList.toggle('four',up.fryers>3);elFryers.parentNode.classList.toggle('four',up.fryers>3)}
   syncItems();syncLv();
   trays=[null,null,null,null,null,null];
-  drinks=DRINK_IDS.map(function(k){return {t:-1,cup:null,kind:k}});
+  drinks=menuDrinks().map(function(k){return {t:-1,cup:null,kind:k}});
   sel=null;custs=[];coins=[];
   elMoney.textContent='$'+money;
   syncLives();
@@ -546,9 +557,13 @@ function buildStations(){
   elRaws.innerHTML=FOODS.map(function(k){
     return '<button class="cell st raw" data-food="'+k+'" type="button" aria-label="'+FOOD[k].name+'">'+icon(FOOD[k].bin)+'</button>';
   }).join('');
-  elFlavs.innerHTML=FLAVS.map(function(k){
+  var mf=menuFlavs(),sg=brSig();
+  elFlavs.classList.toggle('j5',mf.length>4);
+  elDrinks.classList.toggle('dk4',drinks.length>3);
+  if(elDrinks.parentNode)elDrinks.parentNode.classList.toggle('dk4',drinks.length>3);
+  elFlavs.innerHTML=mf.map(function(k){
     var lab=({onion:'洋蔥',bbq:'BBQ',cheese:'起司',chili:'香辣'}[k]||FLAV[k].name);
-    return '<button class="cell st flav flav-'+k+'" data-flav="'+k+'" type="button" aria-label="'+lab+'">'+icon(FLAV[k].img)+'</button>';
+    return '<button class="cell st flav flav-'+k+(sg&&sg.flav===k?' sig':'')+'" data-flav="'+k+'" type="button" aria-label="'+lab+'">'+icon(FLAV[k].img)+'</button>';
   }).join('');
   [].forEach.call(elRaws.querySelectorAll('.raw'),function(btn){
     btn.addEventListener('click',function(){startFry(btn.getAttribute('data-food'))});
@@ -666,7 +681,8 @@ function serveTo(c, it, idx){
   var leftover=c.order.filter(function(o){return !o.done});
   if(leftover.length===0){
     var base=0;
-    c.order.forEach(function(o){base+=FOOD[o.type].price});
+    var sigN=0;
+    c.order.forEach(function(o){base+=FOOD[o.type].price;if(isSig(o)){base+=SIG_BONUS;sigN++}});
     combo=comboT>0?combo+1:1;comboT=COMBO_WIN;
     if(combo>runBestCombo)runBestCombo=combo;
     if(combo>save.stats.bestCombo)save.stats.bestCombo=combo;
@@ -674,7 +690,7 @@ function serveTo(c, it, idx){
     var mul=comboMul()*(rushT>0?1.5:1)*(hypeT>0?1.2:1)*curBr().pay*(c.kind==='vip'?2:1);
     var price=Math.round(base*up.priceMul*mul);
     var tip=Math.round(price*0.28*up.tipMul*mood);
-    heat+=base;
+    heat+=base-sigN*SIG_BONUS;
     addMoney(price+tip);
     gainXp(c.order.length+(c.kind==='vip'?1:0));
     runServed++;save.stats.served++;
@@ -687,6 +703,7 @@ function serveTo(c, it, idx){
     saveSoon();
     sfxCoins();
     var msg='+$'+(price+tip)+(tip?(' 含小費 $'+tip):'');
+    if(sigN)msg='招牌加價 '+msg;
     if(combo>=3)msg='連擊 x'+combo+'！'+msg;
     if(c.kind==='vip')msg='VIP 付兩倍 '+msg;
     if(c.kind==='star'){
@@ -1134,6 +1151,8 @@ function syncEvent(){
 function syncBranch(){
   if(!elStage)return;
   BRANCHES.forEach(function(b){elStage.classList.toggle('br-'+b.id,b.id===save.br.cur)});
+  /* outside a shift, show this branch's own counter right away */
+  if(!run&&elDrinks&&elFlavs&&trays.length){drinks=menuDrinks().map(function(k){return {t:-1,cup:null,kind:k}});buildStations();render()}
 }
 
 function loop(ts){
@@ -1318,7 +1337,7 @@ function renderPanel(){
         :own?'<button class="sp-buy" type="button" data-br="'+b.id+'">搬過去</button>'
         :locked?'<span class="sp-buy lock">Lv'+b.need+' 解鎖</span>'
         :'<button class="sp-buy'+(poor?' poor':'')+'" type="button" data-br="'+b.id+'">開店 '+fmt(b.cost)+'</button>';
-      h+='<div class="sp-card br-card br-'+b.id+(here?' here':'')+(locked?' locked':'')+'"><i class="br-pic" aria-hidden="true"></i><b>'+b.name+'</b><p>'+b.desc+'</p>'+btn+'</div>';
+      h+='<div class="sp-card br-card br-'+b.id+(here?' here':'')+(locked?' locked':'')+'"><i class="br-pic" aria-hidden="true"></i><b>'+b.name+'</b><p>'+b.desc+(b.sigTxt?'<br><em class="br-sig">'+b.sigTxt+'</em>':'')+'</p>'+btn+'</div>';
     });
     h+='</div>';
   }else if(tab==='miss'){
@@ -1340,7 +1359,8 @@ function renderPanel(){
       +'<div><span>連</span> 10 秒內接著送完下一桌就是連擊，每多一次多賺 10%，最多兩倍；有客人走掉就中斷</div>'
       +'<div><span>峰</span> 營業一陣子會來尖峰時段，20 秒內客人變多，每桌賺 1.5 倍</div>'
       +'<div><span>客</span> VIP 付兩倍但很急；小朋友只點飲料；網紅開心離開會帶來更多客人</div>'
-      +'<div><span>店</span> 升到 Lv5 可以開夜市店、Lv8 開百貨店，客人更多也賣更貴；每天還有 3 個任務拿獎勵</div></div>';
+      +'<div><span>店</span> 升到 Lv5 可以開夜市店、Lv8 開百貨店，客人更多也賣更貴；每天還有 3 個任務拿獎勵</div>'
+      +'<div><span>招</span> 分店有自己的招牌：夜市店賣檸檬紅茶和梅子粉，百貨店賣綠茶和日式芥末，每份多賺 $20</div></div>';
   }
   spBody.innerHTML=h;
   spBody.scrollTop=0;
