@@ -519,7 +519,8 @@ function makeOrder(comboChance,kind){
   function oneDrink(){return {type:'drink',drink:DRINK_IDS[Math.random()*DRINK_IDS.length|0],flavor:null,done:0}}
   if(kind==='kid')return Math.random()<.4?[oneDrink(),oneDrink()]:[oneDrink()];
   var r=Math.random();
-  if(kind==='vip'&&r<.6)return [oneFood(),oneFood(),oneDrink()].slice(0,Math.random()<.5?2:3);
+  /* VIP keeps the usual order size: wider orders overlap the next seat on phones */
+  if(kind==='vip')return r<.7?[oneFood(),oneDrink()]:[oneFood()];
   if(r<comboChance)return [oneFood(),oneDrink()];
   return Math.random()<.22?[oneDrink()]:[oneFood()];
 }
@@ -912,7 +913,8 @@ function render(){
     var entering=c.fromDoor?' entering':'';
     html+='<button class="cust'+leaving+entering+'" data-slot="'+s+'" type="button" style="left:'+seatLeft(s)+'%">';
     if(c.arrive<=0 && !c.fromDoor){
-      html+='<div class="bubble">'+(c.kind?'<span class="ctag">'+({vip:'VIP',kid:'小朋友',star:'網紅'}[c.kind])+'</span>':'');
+      var nFood=c.order.filter(function(o){return o.type!=='drink'}).length;
+      html+='<div class="bubble'+((c.order.length>2||nFood>1)?' wide':'')+'">'+(c.kind?'<span class="ctag">'+({vip:'VIP',kid:'小朋友',star:'網紅'}[c.kind])+'</span>':'');
       c.order.forEach(function(o){
         if(o.type==='drink'){
           var dk=drinkOf(o);

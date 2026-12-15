@@ -963,3 +963,7 @@ body.play.shoppage .overlay .fsbtn{top:8px}
 .profile .pf-links{margin-top:6px;gap:8px}
 .profile .pf-links button{flex:1;appearance:none;border:0;font-family:inherit;font-weight:800;font-size:13px;padding:5px 8px;border-radius:99px;background:rgba(255,255,255,.16);color:#fff;cursor:pointer}
 .profile .pf-links button b{color:#fce404}
+/* safety: an order wider than one seat shrinks so it never covers the next customer */
+.shop-stage .cust .bubble.wide .need img{width:30px;height:30px}
+.shop-stage .cust .bubble.wide .need img.flav{width:18px;height:18px}
+.shop-stage .cust .bubble.wide{gap:2px;padding:3px}
