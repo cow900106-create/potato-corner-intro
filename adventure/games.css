@@ -919,3 +919,5 @@ body.play.advpage .qbtn-weap{bottom:18px}
 body.play.advpage .spanel{padding-left:10px;padding-right:10px}
 body.play.advpage .overlay [hidden]{display:none!important}
 body.play.advpage .how{flex:0 1 auto}
+body.play.advpage .qpad-l{gap:12px}
+body.play.advpage .qbtn-dir{width:80px;height:80px;font-size:28px;border-width:3px}
