@@ -605,17 +605,27 @@ function size(){
 }
 
 /* ---------- world ---------- */
-function makePlats(){
-  plats=[
-    {x:380,y:214,w:230},
-    {x:780,y:168,w:250},
-    {x:1180,y:214,w:230},
-    {x:1580,y:160,w:240},
-    {x:1960,y:214,w:200}
-  ];
+var PLAT_LO=224, PLAT_HI=154;
+var LAYOUTS=[
+  [[360,0,180],[560,1,200],[960,0,220],[1280,0,160],[1470,1,180],[1680,0,160],[1960,0,180]],
+  [[420,0,150],[620,1,260],[960,0,170],[1300,0,240],[1640,0,150],[1840,1,220]],
+  [[340,0,170],[640,0,170],[860,1,200],[1120,0,170],[1440,0,200],[1700,1,200],[1960,0,170]],
+  [[380,0,230],[700,1,230],[1000,0,200],[1380,0,230],[1700,1,230],[1980,0,170]]
+];
+function makePlats(st){
+  var L=LAYOUTS[((st||1)-1)%LAYOUTS.length];
+  plats=L.map(function(a){return {x:a[0],y:a[1]?PLAT_HI:PLAT_LO,w:a[2],hi:a[1]}});
   trees=[
     {x:180,s:1.0},{x:560,s:0.85},{x:1020,s:1.1},{x:1480,s:0.9},{x:1880,s:1.05}
   ];
+  if(drops)drops=drops.filter(function(o){return !o.float});
+  plats.forEach(function(p){
+    if(!p.hi)return;
+    var n=p.w>=220?4:3, gap=34, x0=p.x+p.w/2-(n-1)*gap/2;
+    for(var i=0;i<n;i++)drops.push({typ:'coin',x:x0+i*gap,y:p.y-36,vy:0,vx:0,t:Math.random()*3,mag:0,float:1});
+  });
+  var his=plats.filter(function(p){return p.hi});
+  if(his.length){var g=his[irand(0,his.length-1)];drops.push({typ:'gem',x:g.x+g.w/2,y:g.y-76,vy:0,vx:0,t:0,mag:0,float:1})}
 }
 function makePlayer(){
   return {
@@ -671,7 +681,20 @@ function waveMobs(st){
     for(var i=0;i<n;i++)list.push(pool[i%pool.length]);
   }
   var used=[];
-  list.forEach(function(k){
+  var nPlat=Math.max(1,Math.round(list.length*0.4));
+  var spots=plats.filter(function(p){return Math.abs(p.x+p.w/2-player.x)>200}).sort(function(a,b){return b.hi-a.hi||Math.random()-0.5});
+  var onPlat=[];
+  for(var j=0;j<list.length&&onPlat.length<nPlat;j++){if(list[j]!=='burnt')onPlat.push(j)}
+  list.forEach(function(k,j){
+    var slot=onPlat.indexOf(j);
+    if(slot>=0&&spots[slot]){
+      var sp=spots[slot];
+      var ex=sp.x+sp.w*rand(0.35,0.65);
+      used.push(ex);
+      var pe=spawnEnemy(k,ex,sp.y,Math.random()<eliteChance());
+      pe.plat=sp;
+      return;
+    }
     var x, tries=0;
     do{x=rand(360,WORLD_W-120);tries++}while(tries<8&&(Math.abs(x-player.x)<180||used.some(function(u){return Math.abs(u-x)<90})));
     used.push(x);
@@ -721,7 +744,7 @@ function start(){
   weapon='sword';weaponUnlocked=player.lv>=WEAPON_LV;unlockFx=0;
   resetFX();
   updateWeapUI();
-  makePlats();
+  makePlats(stage);
   camX=0;
   waveMobs(stage);
   showBanner('第 '+stage+' 關・'+theme(stage).name,1.6);
@@ -1019,6 +1042,7 @@ function killEnemy(e){
       clearTimer=0;
       if(state!=='play'||rid!==runId)return;
       phase='mobs';
+      makePlats(stage);
       waveMobs(stage);
     },1400);
   }
@@ -1171,7 +1195,9 @@ function fireEnemyAtk(e){
     burst(e.x,e.y-20,'#6b3b1f',10,140);
   }else if(e.atkKind==='spit'){
     e.phase=0;e.cd=rand(2.0,3.1)/freq;
-    bolts.push({typ:'chili',x:e.x+e.face*22,y:e.y-e.h*0.62,vx:e.face*210*shot,vy:-6,life:2.4,atk:e.atk,spin:0});
+    var by=e.y-e.h*0.62, bvx=210*shot, bt=Math.max(0.35,Math.abs(player.x-e.x)/bvx);
+    var bvy=clamp(((player.y-46)-by)/bt,-60,260);
+    bolts.push({typ:'chili',x:e.x+e.face*22,y:by,vx:e.face*bvx,vy:bvy,life:2.4,atk:e.atk,spin:0});
   }else if(e.atkKind==='slam'){
     e.phase=0;e.cd=rand(1.8,2.6)/freq;
     addShake(0.32,12);
@@ -1288,6 +1314,16 @@ function updateEnemy(e,dt){
   e.x+=e.vx*dt;
   e.y+=e.vy*dt;
   e.x=clamp(e.x,50,WORLD_W-50);
+  if(e.plat){
+    if(e.phase!=='leap'&&Math.abs(e.y-e.plat.y)<2&&e.vy>=0){
+      var lo=e.plat.x+e.w/2+4, hi=e.plat.x+e.plat.w-e.w/2-4;
+      if(e.x<lo||e.x>hi){
+        e.x=clamp(e.x,lo,hi);
+        if(e.phase==='charge'){e.phase=0;e.vx=0;e.cd=rand(1.6,2.6)}
+        else if(Math.abs(dx)>40){e.vx=0}
+      }
+    }else if(e.y>=GROUND-1)e.plat=null;
+  }
   e.onG=false;
   var plat=footOnPlat(e.x,e.y,e.vy,e.w);
   if(plat&&e.vy>=0){e.y=plat.y;e.vy=0;e.onG=true;if(stunned)e.vx*=Math.pow(0.7,dt*60)}
@@ -1363,12 +1399,16 @@ function updateDrops(dt){
       if(o.t>0.6&&Math.abs(player.x-o.x)<56&&player.y>o.y-90&&!player.dead){openChest(o);drops.splice(i,1)}
       continue;
     }
-    if(!o.mag){
+    if(o.float&&!o.mag){
+      /* floats above a platform until touched */
+    }else if(!o.mag){
       o.vy+=GRAV*dt;o.x+=o.vx*dt;o.y+=o.vy*dt;o.vx*=Math.pow(0.98,dt*60);
+      var lp=o.vy>=0&&footOnPlat(o.x,o.y,o.vy,8);
+      if(lp){o.y=lp.y;o.vy=0;o.vx*=Math.pow(0.6,dt*60)}
       if(o.y>=GROUND){o.y=GROUND;o.vy*=-0.25;o.vx*=Math.pow(0.6,dt*60);if(Math.abs(o.vy)<40)o.vy=0}
     }
     var dx=player.x-o.x, dy=(player.y-40)-o.y, dist=Math.hypot(dx,dy);
-    if(dist<UP.magnet||o.mag){
+    if(dist<(o.float?52:UP.magnet)||o.mag){
       o.mag=1;
       var s=420*dt;
       if(dist>1){o.x+=dx/dist*s;o.y+=dy/dist*s}
@@ -2277,6 +2317,7 @@ function renderPanel(){
   }else{
     h='<div class="how sp-how">'+(how?how.innerHTML:'')
       +'<div><span>＋</span> 連續打中怪物會累積連擊，每 10 下噴出獎勵金幣；被打到連擊就斷了</div>'
+      +'<div><span>▲</span> 平台上也有怪物，高台上有金幣和經驗寶石；站在平台上可以躲過 BOSS 的震地波</div>'
       +'<div><span>＋</span> 第 3 關起 BOSS 會叫幫手，第 5 關起會衝撞，每 5 關是巨型 BOSS</div>'
       +'<div><span>＋</span> 冒險中點上方的「飲料」回血；有復活護身符時，倒下會自動復活一次</div></div>';
   }
@@ -2399,7 +2440,10 @@ window.PCAdv={
   /* test hooks */
   _hurt:function(n){if(player)hurtPlayer(n,player.x-10)},
   _killAll:function(){enemies.forEach(function(e){if(!e.dead)killEnemy(e)})},
-  _player:function(){return player}
+  _player:function(){return player},
+  _plats:function(){return plats},
+  _enemies:function(){return enemies},
+  _drops:function(){return drops}
 };
 
 if(window.PCGames&&PCGames.guardZoom)PCGames.guardZoom();
